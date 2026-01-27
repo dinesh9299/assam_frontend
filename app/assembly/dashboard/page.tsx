@@ -6,6 +6,7 @@ import { MapPin, ClipboardList, FileSpreadsheet, Layers } from "lucide-react";
 import axios from "axios";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import api from "@/lib/api";
 
 export default function AssemblyCoordinatorDashboardPage() {
   const [user, setUser] = useState<any>(null);
@@ -26,12 +27,12 @@ export default function AssemblyCoordinatorDashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const API = process.env.NEXT_PUBLIC_BACKEND_URL;
-  const adminToken =process.env.NEXT_PUBLIC_AUTH_TOKEN;
+  const adminToken = process.env.NEXT_PUBLIC_AUTH_TOKEN;
 
   // helper
-  const count = async (url:string) => {
+  const count = async (url: string) => {
     try {
-      const res = await axios.get(`${API}${url}`, {
+      const res = await api.get(`${url}`, {
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       return res.data?.meta?.pagination?.total ?? 0;
@@ -41,14 +42,14 @@ export default function AssemblyCoordinatorDashboardPage() {
   };
 
   const fetchDashboard = async () => {
-	console.log("token",adminToken);
+    console.log("token", adminToken);
     try {
       setLoading(true);
       const token = localStorage.getItem("token");
       if (!token) return message.error("No auth token found.");
 
       // 1️⃣ Fetch logged-in user
-      const userRes = await axios.get(`${API}/api/app-user/me?populate=*`, {
+      const userRes = await api.get(`/users/me?populate=*`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const u = userRes.data.user;
@@ -68,7 +69,7 @@ export default function AssemblyCoordinatorDashboardPage() {
       // 2️⃣ Fetch total blocks under assembly
       const blockRes = await axios.get(
         `${API}/api/blocks?filters[Assembly][documentId][$eq]=${assemblyId}&pagination[pageSize]=1000&populate[Locations]=true`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
+        { headers: { Authorization: `Bearer ${adminToken}` } },
       );
       const allBlocks = blockRes.data.data || [];
       const totalBlocks = allBlocks.length;
@@ -81,7 +82,7 @@ export default function AssemblyCoordinatorDashboardPage() {
       while (true) {
         const res = await axios.get(
           `${API}/api/locations?filters[assembly][documentId][$eq]=${assemblyId}&pagination[page]=${page}&pagination[pageSize]=100`,
-          { headers: { Authorization: `Bearer ${adminToken}` } }
+          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
 
         const pageData = res.data.data || [];
@@ -105,7 +106,7 @@ export default function AssemblyCoordinatorDashboardPage() {
       while (true) {
         const res = await axios.get(
           `${API}/api/surveys?filters[booth][assembly][documentId][$eq]=${assemblyId}&pagination[page]=${surveyPage}&pagination[pageSize]=100&populate=booth`,
-          { headers: { Authorization: `Bearer ${adminToken}` } }
+          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
 
         const data = res.data.data || [];
@@ -126,7 +127,7 @@ export default function AssemblyCoordinatorDashboardPage() {
       while (true) {
         const res = await axios.get(
           `${API}/api/boqs?filters[location][assembly][documentId][$eq]=${assemblyId}&pagination[page]=${boqPage}&pagination[pageSize]=100&populate=location`,
-          { headers: { Authorization: `Bearer ${adminToken}` } }
+          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
 
         const data = res.data.data || [];
@@ -144,13 +145,13 @@ export default function AssemblyCoordinatorDashboardPage() {
       // 6️⃣ Build block-wise summary (fixed logic)
       const allSurveysRes = await axios.get(
         `${API}/api/surveys?filters[booth][assembly][documentId][$eq]=${assemblyId}&pagination[pageSize]=1000&populate=booth`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
+        { headers: { Authorization: `Bearer ${adminToken}` } },
       );
       const allSurveys = allSurveysRes.data.data || [];
 
       const allBoqsRes = await axios.get(
         `${API}/api/boqs?filters[location][assembly][documentId][$eq]=${assemblyId}&pagination[pageSize]=1000&populate=location`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
+        { headers: { Authorization: `Bearer ${adminToken}` } },
       );
       const allBoqs = allBoqsRes.data.data || [];
 
@@ -161,7 +162,7 @@ export default function AssemblyCoordinatorDashboardPage() {
       while (true) {
         const res = await axios.get(
           `${API}/api/cameras?filters[assigned_booth][assembly][documentId][$eq]=${assemblyId}&pagination[page]=${camPage}&pagination[pageSize]=100&populate=assigned_booth`,
-          { headers: { Authorization: `Bearer ${adminToken}` } }
+          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
         const pageData = res.data.data || [];
         allCameras = allCameras.concat(pageData);
@@ -188,20 +189,20 @@ export default function AssemblyCoordinatorDashboardPage() {
 
       // Filter by assembly locations
       const locationIds = new Set(
-        allAssemblyLocations.map((l: any) => l.documentId)
+        allAssemblyLocations.map((l: any) => l.documentId),
       );
       const assemblyCameras = normalizedCameras.filter(
         (cam: any) =>
           cam.assigned_booth?.documentId &&
-          locationIds.has(cam.assigned_booth.documentId)
+          locationIds.has(cam.assigned_booth.documentId),
       );
 
       // Count by type and installation
       const installedInCameras = assemblyCameras.filter(
-        (c: any) => c.Position === "IN" && c.state === "Installed"
+        (c: any) => c.Position === "IN" && c.state === "Installed",
       ).length;
       const installedOutCameras = assemblyCameras.filter(
-        (c: any) => c.Position === "OUT" && c.state === "Installed"
+        (c: any) => c.Position === "OUT" && c.state === "Installed",
       ).length;
 
       // Totals = total locations (each needs one IN + one OUT)
@@ -215,29 +216,29 @@ export default function AssemblyCoordinatorDashboardPage() {
 
         // All location IDs under this block
         const blockLocationIds = (block.Locations || []).map(
-          (loc: any) => loc.documentId
+          (loc: any) => loc.documentId,
         );
 
         // ✅ Raised surveys
         const raisedSurveys = allSurveys.filter((s: any) =>
-          blockLocationIds.includes(s.booth?.documentId)
+          blockLocationIds.includes(s.booth?.documentId),
         ).length;
 
         // ✅ Raised BOQs
         const raisedBoqs = allBoqs.filter((b: any) =>
-          blockLocationIds.includes(b.location?.documentId)
+          blockLocationIds.includes(b.location?.documentId),
         ).length;
 
         // ✅ Cameras under this block
         const blockCameras = assemblyCameras.filter((c: any) =>
-          blockLocationIds.includes(c.assigned_booth?.documentId)
+          blockLocationIds.includes(c.assigned_booth?.documentId),
         );
 
         const installedInCameras = blockCameras.filter(
-          (c: any) => c.Position === "IN" && c.state === "Installed"
+          (c: any) => c.Position === "IN" && c.state === "Installed",
         ).length;
         const installedOutCameras = blockCameras.filter(
-          (c: any) => c.Position === "OUT" && c.state === "Installed"
+          (c: any) => c.Position === "OUT" && c.state === "Installed",
         ).length;
 
         return {

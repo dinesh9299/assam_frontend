@@ -16,7 +16,7 @@ import {
 } from "antd";
 import { useToast } from "@/hooks/use-toast";
 import dayjs from "dayjs";
-import bpi from "@/lib/bpi";
+import bpi from "@/lib/api";
 
 export default function LocationDetailsPage() {
   const { id } = useParams();
@@ -48,8 +48,8 @@ export default function LocationDetailsPage() {
     try {
       const res = await bpi.get(
         `/cameras?filters[assigned_booth][documentId][$eq]=${encodeURIComponent(
-          locationDocId
-        )}&populate=*`
+          locationDocId,
+        )}&populate=*`,
       );
       setCameras(res.data.data || []);
     } catch (err) {
@@ -77,7 +77,7 @@ export default function LocationDetailsPage() {
   const fetchBoqs = async () => {
     try {
       const res = await bpi.get(
-        `/boqs?filters[location][documentId][$eq]=${id}&populate=location`
+        `/boqs?filters[location][documentId][$eq]=${id}&populate=location`,
       );
       setBoqs(res.data.data);
     } catch (err) {
@@ -91,8 +91,8 @@ export default function LocationDetailsPage() {
       // ✅ Deep populate to include assembly + district details
       const res = await bpi.get(
         `/locations/${encodeURIComponent(
-          id
-        )}?populate[assembly][populate][district]=true&populate=boqs&populate=cameras`
+          id,
+        )}?populate[assembly][populate][district]=true&populate=boqs&populate=cameras`,
       );
 
       setLocation(res.data.data);
@@ -112,8 +112,8 @@ export default function LocationDetailsPage() {
       // filter by the actual relation field name (lowercase 'booth') and encode id
       const res = await bpi.get(
         `/surveys?filters[booth][documentId][$eq]=${encodeURIComponent(
-          id
-        )}&populate=raised_by`
+          id,
+        )}&populate=raised_by`,
       );
       setSurveys(res.data.data);
     } catch (err) {
@@ -179,7 +179,7 @@ export default function LocationDetailsPage() {
       (err) => {
         console.error(err);
         message.error("Failed to fetch GPS. Please allow permission.");
-      }
+      },
     );
   };
 
@@ -200,13 +200,13 @@ export default function LocationDetailsPage() {
     try {
       // check for existing camera at same position
       const q = `/cameras?filters[assigned_booth][id][$eq]=${locDbId}&filters[Position][$eq]=${encodeURIComponent(
-        cameraForm.Position
+        cameraForm.Position,
       )}`;
       const existing = await bpi.get(q);
 
       if (existing.data?.data?.length > 0) {
         message.error(
-          `A ${cameraForm.Position} camera already exists for this location.`
+          `A ${cameraForm.Position} camera already exists for this location.`,
         );
         setIsSubmitting(false);
         return;
@@ -696,10 +696,10 @@ export default function LocationDetailsPage() {
                                   boq.state === "Approved"
                                     ? "bg-green-100 text-green-700"
                                     : boq.state === "Rejected"
-                                    ? "bg-red-100 text-red-700"
-                                    : boq.state === "Completed"
-                                    ? "bg-blue-100 text-blue-700"
-                                    : "bg-gray-100 text-gray-700"
+                                      ? "bg-red-100 text-red-700"
+                                      : boq.state === "Completed"
+                                        ? "bg-blue-100 text-blue-700"
+                                        : "bg-gray-100 text-gray-700"
                                 }`}
                               >
                                 {boq.state || "Pending"}
@@ -877,7 +877,7 @@ export default function LocationDetailsPage() {
                       type="button"
                       onClick={() => {
                         const updated = surveyForm.photos.filter(
-                          (_: any, idx: number) => idx !== i
+                          (_: any, idx: number) => idx !== i,
                         );
                         setSurveyForm({ ...surveyForm, photos: updated });
                       }}

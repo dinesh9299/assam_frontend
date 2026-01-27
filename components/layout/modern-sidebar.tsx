@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
@@ -37,7 +37,7 @@ const navigation = [
   // { name: "Products", href: "/products", icon: ShoppingCart },
   // { name: "Analytics", href: "/analytics", icon: BarChart3 },
   // { name: "Reports", href: "/reports", icon: FileText },
-  // { name: "Team", href: "/team", icon: Users },
+  { name: "Team", href: "/users", icon: Users },
   // { name: "Settings", href: "/settings", icon: Settings },
   // { name: "Map View", href: "/map", icon: Map },
 ];
@@ -63,6 +63,13 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
   });
 
   const getUser = async () => {
+    // ✅ Try cache first
+    const cachedUser = sessionStorage.getItem("user");
+    if (cachedUser) {
+      setUser(JSON.parse(cachedUser));
+      return;
+    }
+
     const token = localStorage.getItem("token");
     if (!token) {
       console.error("No token found in localStorage");
@@ -71,20 +78,70 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
 
     try {
       const res = await axios.get(
-        "http://183.82.117.36:1337/api/users/me?populate=*",
+        `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/users/me?populate=*`,
         {
           headers: { Authorization: `Bearer ${token}` },
-        }
+        },
       );
       setUser(res.data);
+      sessionStorage.setItem("user", JSON.stringify(res.data)); // ✅ cache it
     } catch (error) {
       console.error("Error fetching user:", error);
     }
   };
 
   useEffect(() => {
-    getUser();
+    const saved = localStorage.getItem("sidebarCollapsed");
+    if (saved) setIsCollapsed(saved === "true");
   }, []);
+
+  const toggleSidebar = () => {
+    const newValue = !isCollapsed;
+    setIsCollapsed(newValue);
+    localStorage.setItem("sidebarCollapsed", String(newValue));
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(() => getUser(), 100);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const NavItems = React.memo(({ isCollapsed, pathname, onClose }: any) => (
+    <>
+      {navigation.map((item) => {
+        const isActive = pathname.startsWith(item.href);
+        return (
+          <Link key={item.name} href={item.href} onClick={onClose}>
+            <motion.div
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              className={cn(
+                "flex items-center rounded-2xl transition-all duration-200",
+                isCollapsed
+                  ? "justify-center px-0 py-3"
+                  : "px-4 py-3 space-x-3",
+                isActive
+                  ? "bg-gradient-to-r to-[#00ADE7] from-[#305292] text-white shadow-lg"
+                  : "text-gray-700 hover:bg-white/50 hover:text-gray-900",
+              )}
+            >
+              <item.icon className="w-5 h-5 flex-shrink-0" />
+              {!isCollapsed && (
+                <motion.span
+                  initial={{ opacity: 1 }}
+                  animate={{ opacity: isCollapsed ? 0 : 1 }}
+                  transition={{ duration: 0.2 }}
+                  className="font-medium"
+                >
+                  {item.name}
+                </motion.span>
+              )}
+            </motion.div>
+          </Link>
+        );
+      })}
+    </>
+  ));
 
   return (
     <motion.div
@@ -94,7 +151,7 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
       className={cn(
         "bg-gradient-to-b from-blue-50 to-green-50 border-r border-white/30 backdrop-blur-md flex flex-col h-screen overflow-y-auto custom-scrollbar md:w-auto",
         isOpen ? "translate-x-0" : "-translate-x-full",
-        "md:translate-x-0 transition-transform duration-300 ease-in-out z-50"
+        "md:translate-x-0 transition-transform duration-300 ease-in-out z-50",
       )}
       style={{ scrollbarGutter: "stable" }}
     >
@@ -120,7 +177,7 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
         )}
         <div className="flex items-center space-x-2">
           <button
-            onClick={() => setIsCollapsed(!isCollapsed)}
+            onClick={toggleSidebar}
             className="p-2 rounded-xl bg-white/50 hover:bg-white/70 transition-colors hidden md:block"
           >
             {isCollapsed ? (
@@ -152,49 +209,11 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
 
       {/* Navigation */}
       <nav className="flex-1 p-4 space-y-2">
-        {navigation.map((item) => {
-          const isActive = pathname.startsWith(item.href);
-          return (
-            <Link
-              key={item.name}
-              href={item.href}
-              onClick={() => {
-                if (onClose) onClose(); // Call onClose if provided
-              }}
-            >
-              <motion.div
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                className={cn(
-                  "flex items-center rounded-2xl transition-all duration-200",
-                  isCollapsed
-                    ? "justify-center px-0 py-3"
-                    : "px-4 py-3 space-x-3",
-                  isActive
-                    ? "bg-gradient-to-r to-[#00ADE7] from-[#305292] text-white shadow-lg"
-                    : "text-gray-700 hover:bg-white/50 hover:text-gray-900"
-                )}
-              >
-                <item.icon
-                  className={cn(
-                    "w-5 h-5 flex-shrink-0",
-                    isCollapsed ? "mx-auto" : ""
-                  )}
-                />
-                {!isCollapsed && (
-                  <motion.span
-                    initial={{ opacity: 1 }}
-                    animate={{ opacity: isCollapsed ? 0 : 1 }}
-                    transition={{ duration: 0.2 }}
-                    className="font-medium"
-                  >
-                    {item.name}
-                  </motion.span>
-                )}
-              </motion.div>
-            </Link>
-          );
-        })}
+        <NavItems
+          isCollapsed={isCollapsed}
+          pathname={pathname}
+          onClose={onClose}
+        />
       </nav>
 
       {/* Footer */}

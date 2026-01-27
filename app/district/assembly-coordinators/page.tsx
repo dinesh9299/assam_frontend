@@ -1,475 +1,348 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
-import { Table, Avatar, message, Spin, Tag, Modal } from "antd";
-import { Button } from "@/components/ui/button";
+import React, { useEffect, useState } from "react";
+import { Input, Select, Spin, Table, Tag, Button, Modal, Space } from "antd";
+import { EyeOutlined, DeleteOutlined, EditOutlined } from "@ant-design/icons";
 import api from "@/lib/api";
 import { useRouter } from "next/navigation";
-import jsPDF from "jspdf";
-import html2canvas from "html2canvas";
 
-export default function AssemblyCoordinatorsPage() {
-  const [data, setData] = useState<any[]>([]);
+const { Option } = Select;
+
+export default function UsersPage() {
+  const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [user, setUser] = useState<any>(null);
-  const [selectedRecord, setSelectedRecord] = useState<any>(null);
-  const [isModalVisible, setIsModalVisible] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedRole, setSelectedRole] = useState("all");
+  const [roles, setRoles] = useState<any[]>([]);
+  const [pagination, setPagination] = useState({ current: 1, pageSize: 10 });
+  const [total, setTotal] = useState(0);
   const router = useRouter();
-  const [certBlobUrls, setCertBlobUrls] = useState<Record<number, string>>({});
 
-  // 🔹 Fetch logged-in user
-  const fetchUser = async () => {
+  const [loggedInUserId, setLoggedInUserId] = useState<number | null>(null);
+
+  useEffect(() => {
+    api.get("/users/me").then((res) => {
+      setLoggedInUserId(res.data.documentId);
+    });
+    fetchRoles();
+  }, []);
+
+  // Fetch roles
+  const fetchRoles = async () => {
     try {
-      const res = await api.get("/users/me");
-      setUser(res.data);
+      const res = await api.get("/users-permissions/roles");
+      setRoles(res.data.roles || []);
     } catch (err) {
-      console.error("Error fetching user:", err);
-      message.error("Failed to fetch user details.");
+      console.error("Error fetching roles:", err);
     }
   };
 
-  const getBase64Image = async (url: string) => {
-    try {
-      const response = await fetch(url, { mode: "cors" });
-      const blob = await response.blob();
-      return new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-    } catch (error) {
-      console.error("Error converting image to base64:", error);
-      return "";
-    }
+  useEffect(() => {
+    if (!loggedInUserId) return;
+
+    fetchUsersWithFilters(
+      searchTerm,
+      selectedRole,
+      pagination.current,
+      pagination.pageSize,
+      loggedInUserId,
+    );
+  }, [loggedInUserId]);
+
+  // Handle search
+  const handleSearch = (value: string) => {
+    setSearchTerm(value);
+    setPagination({ ...pagination, current: 1 });
+    // Pass the search value directly instead of relying on state
+    fetchUsersWithFilters(
+      value,
+      selectedRole,
+      1,
+      pagination.pageSize,
+      loggedInUserId,
+    );
   };
 
-  // 🔹 Fetch coordinators created by this user
-  const fetchCoordinators = async (userId: string) => {
+  // Handle role filter
+  const handleRoleFilter = (value: string) => {
+    setSelectedRole(value);
+    setPagination({ ...pagination, current: 1 });
+    // Pass the role value directly instead of relying on state
+    fetchUsersWithFilters(
+      searchTerm,
+      value,
+      1,
+      pagination.pageSize,
+      loggedInUserId,
+    );
+  };
+
+  // Fetch users with explicit filter parameters
+  const fetchUsersWithFilters = async (
+    search: string,
+    role: string,
+    page = 1,
+    pageSize = 10,
+    userId: number | null = null,
+  ) => {
+    console.log("loginuser", userId);
+    if (!userId) return;
+
+    setLoading(true);
     try {
-      setLoading(true);
-      // fetch all users and normalize client-side (safer when shapes vary)
-      const res = await api.get(`/app-users?populate=*`);
-      const items = res.data.data || [];
+      let url = `/app-users?populate[createdby]=true&pagination[page]=${page}&pagination[pageSize]=${pageSize}`;
 
-      console.log("Fetched coordinators:", items);
+      // ✅ FIXED FILTER
+      url += `&filters[createdby][documentId][$eq]=${userId}`;
 
-      const normalized = items.map((r: any) => {
-        const attrs = r.attributes ?? r;
-        return {
-          id: r.id,
-          documentId: attrs.documentId ?? r.documentId,
-          Full_Name: attrs.Full_Name ?? attrs.full_name ?? "",
-          email: attrs.email ?? "",
-          Phone_Number: attrs.Phone_Number ?? attrs.phone ?? "",
-          District: attrs.District ?? "",
-          Assembly: attrs.Assembly ?? "",
-          Photo: attrs.Photo ?? [],
-          Father_Name: attrs.Father_Name ?? "",
-          Mother_Name: attrs.Mother_Name ?? "",
-          Village: attrs.Village ?? "",
-          Aadhar: attrs.Aadhar ?? "",
-          address: attrs.address ?? "",
-          // include uploaded files so modal can show them
-          verified_certificate:
-            attrs.verified_certificate ??
-            attrs.verified_certificate_files ??
-            [],
-          // keep original created-by relation for filtering
-          createdby_appuser: attrs.createdby_appuser ?? attrs.createdby ?? null,
-          aadhar_verified:
-            attrs.aadhar_verified === true || attrs.aadhar_verified === "true",
-          raw: r,
-        };
-      });
-
-      // filter only those created by current user (handles nested shapes)
-      const filtered = normalized.filter((u: any) => {
-        const cb = u.createdby_appuser;
-        const createdDocId =
-          cb?.documentId ??
-          cb?.data?.attributes?.documentId ??
-          cb?.attributes?.documentId ??
-          cb?.id ??
-          null;
-        return createdDocId === userId;
-      });
-
-      // convert photos to base64 for PDF use
-      for (const record of filtered) {
-        const imgUrl = record?.Photo?.[0]?.url
-          ? `${process.env.NEXT_PUBLIC_BACKEND_URL}${record.Photo[0].url}`
-          : null;
-        record.base64Photo = imgUrl ? await getBase64Image(imgUrl) : "";
+      if (search.trim()) {
+        url += `&filters[email][$contains]=${encodeURIComponent(search.trim())}`;
       }
 
-      setData(filtered);
+      if (role !== "all") {
+        url += `&filters[role][id][$eq]=${Number(role)}`;
+      }
+
+      console.log("Fetching app-users with URL:", url);
+
+      const res = await api.get(url);
+
+      setUsers(res.data.data || []);
+      setTotal(res.data.meta?.pagination?.total || 0);
+      setPagination({ current: page, pageSize });
     } catch (err) {
-      console.error("Error fetching coordinators:", err);
-      message.error("Failed to fetch coordinators.");
+      console.error("Error fetching app-users:", err);
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    const init = async () => {
-      await fetchUser();
-    };
-    init();
-  }, []);
-
-  useEffect(() => {
-    if (user?.documentId) {
-      fetchCoordinators(user.documentId);
-    }
-  }, [user]);
-
-  console.log("selectedRecord:", selectedRecord);
-
-  useEffect(() => {
-    console.log("selectedRecord changed:", selectedRecord);
-    let mounted = true;
-    const createCertBlobs = async () => {
-      if (!selectedRecord?.verified_certificate?.length) return;
-      try {
-        const base = process.env.NEXT_PUBLIC_BACKEND_URL;
-        const pairs = await Promise.all(
-          selectedRecord.verified_certificate.map(async (f: any) => {
-            const url = `${base}${f.url}`;
-            const res = await fetch(url, { mode: "cors" });
-            if (!res.ok) {
-              console.error("Failed to fetch file", url, res.status);
-              throw new Error("Failed to fetch file");
-            }
-            const blob = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            return { id: f.id, blobUrl };
-          })
-        );
-        if (!mounted) return;
-        // revoke old urls before setting new
-        Object.values(certBlobUrls).forEach((u) => URL.revokeObjectURL(u));
-        const map: Record<number, string> = {};
-        pairs.forEach((p) => (map[p.id] = p.blobUrl));
-        setCertBlobUrls(map);
-      } catch (err) {
-        console.error("Error creating certificate blobs:", err);
-      }
-    };
-    createCertBlobs();
-    return () => {
-      mounted = false;
-      Object.values(certBlobUrls).forEach((u) => URL.revokeObjectURL(u));
-      setCertBlobUrls({});
-    };
-  }, [selectedRecord]);
-
-  // 🧾 Generate PDF
-  const handleDownloadCertificate = async (record: any) => {
-    try {
-      const pdfElement = document.getElementById(`pdf-${record.documentId}`);
-      if (!pdfElement) {
-        message.error("Certificate not found.");
-        return;
-      }
-
-      pdfElement.scrollIntoView({ behavior: "instant", block: "start" });
-      await new Promise((r) => setTimeout(r, 300)); // wait for scroll/paint
-
-      const canvas = await html2canvas(pdfElement, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: "#ffffff",
-      });
-
-      const imgData = canvas.toDataURL("image/jpeg", 0.98);
-      const pdf = new jsPDF("p", "pt", "a4");
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-
-      pdf.addImage(imgData, "JPEG", 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`${record.Full_Name || "Certificate"}.pdf`);
-    } catch (err) {
-      console.error("PDF generation failed:", err);
-      message.error("PDF generation failed.");
-    }
+  // Handle pagination change
+  const handleTableChange = (newPagination: any) => {
+    fetchUsersWithFilters(
+      searchTerm,
+      selectedRole,
+      newPagination.current,
+      newPagination.pageSize,
+      loggedInUserId,
+    );
   };
 
-  // 📋 Columns for Table
+  // Get role name by ID
+  const getRoleName = (roleId: number) => {
+    const role = roles.find((r) => r.id === roleId);
+    return role?.name || "N/A";
+  };
+
+  // Get role color
+  const getRoleColor = (roleName: string) => {
+    const colorMap: any = {
+      superadmin: "red",
+      "district coordinator": "orange",
+      "assembly coordinator": "blue",
+      "block coordinator": "green",
+      "booth coordinator": "cyan",
+      authenticated: "default",
+    };
+    return colorMap[roleName?.toLowerCase()] || "default";
+  };
+
+  // Table columns
   const columns = [
-    {
-      title: "Photo",
-      dataIndex: ["Photo", 0, "url"],
-      render: (url: string) =>
-        url ? (
-          <Avatar
-            src={`${process.env.NEXT_PUBLIC_BACKEND_URL}${url}`}
-            size={48}
-          />
-        ) : (
-          <Avatar size={48}>N/A</Avatar>
-        ),
-    },
-    {
-      title: "Full Name",
-      dataIndex: "Full_Name",
-    },
     {
       title: "Email",
       dataIndex: "email",
+      key: "email",
+      width: 200,
+    },
+    {
+      title: "Full Name",
+      key: "fullName",
+      width: 150,
+      render: (_: any, record: any) => record.Full_Name || "—",
     },
     {
       title: "Phone",
-      dataIndex: "Phone_Number",
+      key: "phone",
+      width: 120,
+      render: (_: any, record: any) => record.Phone_Number || "—",
     },
     {
       title: "District",
-      dataIndex: "District",
-      render: (value: string) => <Tag color="blue">{value || "N/A"}</Tag>,
+      key: "district",
+      width: 150,
+      render: (_: any, record: any) => record.District || "—",
     },
     {
       title: "Assembly",
-      dataIndex: "Assembly",
-      render: (value: string) => <Tag color="purple">{value || "N/A"}</Tag>,
+      key: "assembly",
+      width: 150,
+      render: (_: any, record: any) => record.Assembly || "—",
     },
     {
-      title: "Aadhaar Verified",
-      dataIndex: "aadhar_verified",
-      render: (value: boolean) =>
-        value ? (
-          <Tag color="green">Verified</Tag>
-        ) : (
-          <Tag color="red">Not Verified</Tag>
-        ),
+      title: "Created By",
+      key: "createdBy",
+      width: 150,
+      render: (_: any, record: any) => (
+        <span>{record.createdby?.username || "—"}</span>
+      ),
     },
-
     {
-      title: "Action",
-      render: (record: any) => (
-        <Button
-          className="bg-blue-600 hover:bg-blue-700 text-white"
-          onClick={() => {
-            console.log("Open modal record:", record);
-            setSelectedRecord(record);
-            setIsModalVisible(true);
-          }}
-        >
-          View
-        </Button>
+      title: "Status",
+      key: "status",
+      width: 100,
+      render: (_: any, record: any) => (
+        <Tag color={record.status === "active" ? "green" : "orange"}>
+          {record.status || "—"}
+        </Tag>
+      ),
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 150,
+      fixed: "right" as const,
+      render: (_: any, record: any) => (
+        <Space>
+          <Button
+            type="primary"
+            size="small"
+            icon={<EyeOutlined />}
+            onClick={() => handleViewUser(record)}
+          >
+            View
+          </Button>
+        </Space>
       ),
     },
   ];
 
+  // View user details
+  const handleViewUser = (record: any) => {
+    Modal.info({
+      title: "User Details",
+      width: 700,
+      content: (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-gray-600 text-sm">Email</p>
+              <p className="font-semibold">{record.email}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Full Name</p>
+              <p className="font-semibold">{record.Full_Name || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Phone</p>
+              <p className="font-semibold">{record.Phone_Number || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Aadhar</p>
+              <p className="font-semibold">{record.Aadhar || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">State</p>
+              <p className="font-semibold">{record.State || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">District</p>
+              <p className="font-semibold">{record.District || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Assembly</p>
+              <p className="font-semibold">{record.Assembly || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Village</p>
+              <p className="font-semibold">{record.Village || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Pincode</p>
+              <p className="font-semibold">{record.Pincode || "—"}</p>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Status</p>
+              <Tag color={record.status === "active" ? "green" : "orange"}>
+                {record.status || "—"}
+              </Tag>
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">Created By</p>
+              <p className="font-semibold">
+                {record.createdby?.username || "—"}
+              </p>
+            </div>
+          </div>
+        </div>
+      ),
+      okText: "Close",
+    });
+  };
+
   return (
-    <div className="p-6">
-      <div className="w-full mx-auto bg-white shadow-lg rounded-2xl p-8">
+    <div className="min-h-screen bg-gray-50 p-6">
+      <div className="bg-white rounded-lg shadow-lg p-6">
         <div className="flex justify-between items-center mb-6">
-          <h2 className="text-2xl font-semibold text-gray-800">
-            My Assembly Coordinators
-          </h2>
+          <h1 className="text-3xl font-bold text-gray-800">Users Management</h1>
           <Button
-            className="bg-blue-500 hover:bg-blue-600 text-white"
+            type="primary"
+            size="large"
             onClick={() => router.push("/district/assembly-coordinators/add")}
+            className="bg-blue-500 hover:bg-blue-600"
           >
-            + Add New
+            + Add New User
           </Button>
         </div>
 
+        {/* Filters */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <Input
+            placeholder="Search by email or username..."
+            size="large"
+            value={searchTerm}
+            onChange={(e) => handleSearch(e.target.value)}
+            allowClear
+          />
+          <Select
+            placeholder="Filter by Role"
+            size="large"
+            value={selectedRole}
+            onChange={handleRoleFilter}
+          >
+            <Option value="all">All Roles</Option>
+            {roles.map((role: any) => (
+              <Option key={role.id} value={role.id.toString()}>
+                {role.name}
+              </Option>
+            ))}
+          </Select>
+        </div>
+
+        {/* Table */}
         {loading ? (
-          <div className="flex justify-center items-center h-64">
+          <div className="flex justify-center items-center h-96">
             <Spin size="large" />
           </div>
         ) : (
-          <div className="w-full overflow-x-auto">
-            <Table
-              dataSource={data}
-              columns={columns}
-              rowKey="documentId"
-              pagination={{ pageSize: 5 }}
-            />
-          </div>
+          <Table
+            columns={columns}
+            dataSource={users}
+            rowKey={(record) => record.id}
+            pagination={{
+              current: pagination.current,
+              pageSize: pagination.pageSize,
+              total: total,
+              showSizeChanger: true,
+              showQuickJumper: true,
+              showTotal: (total) => `Total ${total} users`,
+            }}
+            onChange={handleTableChange}
+            scroll={{ x: 1200 }}
+            className="shadow-sm rounded"
+          />
         )}
       </div>
-
-      {/* Modal for viewing details */}
-      <Modal
-        open={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
-        footer={null}
-        width={800}
-      >
-        {selectedRecord && (
-          <div>
-            <div className="flex justify-between items-center mb-4 mr-5">
-              <h3 className="text-xl font-semibold">
-                Coordinator Details - {selectedRecord.Full_Name}
-              </h3>
-              <Button
-                className="bg-green-600 hover:bg-green-700 text-white"
-                onClick={() => handleDownloadCertificate(selectedRecord)}
-              >
-                Download Certificate
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-6 mb-6">
-              <div>
-                <p>
-                  <b>Name:</b> {selectedRecord.Full_Name}
-                </p>
-                <p>
-                  <b>Father’s Name:</b> {selectedRecord.Father_Name}
-                </p>
-                <p>
-                  <b>Mother’s Name:</b> {selectedRecord.Mother_Name}
-                </p>
-                <p>
-                  <b>District:</b> {selectedRecord.District}
-                </p>
-              </div>
-              <div>
-                <p>
-                  <b>Assembly:</b> {selectedRecord.Assembly}
-                </p>
-                <p>
-                  <b>Village:</b> {selectedRecord.Village}
-                </p>
-                <p>
-                  <b>Phone:</b> {selectedRecord.Phone_Number}
-                </p>
-                <p>
-                  <b>Email:</b> {selectedRecord.email}
-                </p>
-              </div>
-            </div>
-
-            {/* Certificate Preview */}
-            <div className="w-full overflow-y-auto">
-              <div
-                id={`pdf-${selectedRecord.documentId}`}
-                className="border rounded-xl bg-white text-black shadow-md p-6 mx-auto"
-                style={{
-                  width: "794px", // A4 width in px at 96 DPI
-                  minHeight: "1123px", // A4 height in px
-                  backgroundColor: "#fff",
-                }}
-              >
-                <h2 className="text-center text-xl font-bold mb-3 underline">
-                  DECLARATION BY WEB CASTING AGENTS
-                </h2>
-
-                <p className="text-center mb-4">
-                  I, <b>{selectedRecord.Full_Name}</b>, S/o / D/o{" "}
-                  <b>{selectedRecord.Father_Name}</b> do hereby make a solemn
-                  declaration in connection with the General Election to Lok
-                  Sabha 2024, Assam, that:
-                </p>
-
-                <div className="mb-4 text-left pl-4">
-                  <p>
-                    A. I am not a close relative of any contesting candidate.
-                  </p>
-                  <p>
-                    B. No criminal case is pending against me in any court of
-                    law.
-                  </p>
-                </div>
-
-                <div className="flex justify-between items-start mt-6 gap-4">
-                  <div className="w-[180px] h-[180px] border border-gray-400 flex justify-center items-center overflow-hidden">
-                    {selectedRecord.base64Photo ? (
-                      <img
-                        src={selectedRecord.base64Photo}
-                        alt="Profile"
-                        className="object-cover w-full h-full"
-                      />
-                    ) : (
-                      <span>No Photo</span>
-                    )}
-                  </div>
-
-                  <div className="flex-1 text-sm leading-6">
-                    <p>
-                      <b>Name:</b> {selectedRecord.Full_Name}
-                    </p>
-                    <p>
-                      <b>Father’s Name:</b> {selectedRecord.Father_Name}
-                    </p>
-                    <p>
-                      <b>District:</b> {selectedRecord.District}
-                    </p>
-                    <p>
-                      <b>Mobile:</b> {selectedRecord.Phone_Number}
-                    </p>
-                    <p>
-                      <b>Aadhar:</b> {selectedRecord.Aadhar}
-                    </p>
-                    <p>
-                      <b>Address:</b> {selectedRecord.address}
-                    </p>
-
-                    <div className="mt-4">
-                      <p>Signature With Date: ______________________</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Uploaded Certificates */}
-            {selectedRecord.verified_certificate?.length > 0 && (
-              <div className="mt-6">
-                <h4 className="font-semibold mb-3">Uploaded Certificates</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {selectedRecord.verified_certificate.map(
-                    (file: any, idx: number) => {
-                      const base = process.env.NEXT_PUBLIC_BACKEND_URL;
-                      const src = certBlobUrls[file.id] ?? `${base}${file.url}`;
-                      const isPdf =
-                        (file.mime || "").toLowerCase().includes("pdf") ||
-                        (file.ext || "")
-                          .toString()
-                          .toLowerCase()
-                          .includes("pdf");
-                      return (
-                        <div
-                          key={file.id ?? idx}
-                          className="border rounded-lg overflow-hidden"
-                        >
-                          <div className="bg-gray-100 p-2 text-sm font-medium">
-                            {idx + 1}. {file.name ?? file.hash ?? "file"}
-                          </div>
-                          {isPdf ? (
-                            <iframe
-                              src={src}
-                              title={file.name || `cert-${idx}`}
-                              className="w-full h-64 border-0"
-                            />
-                          ) : (
-                            <img
-                              src={src}
-                              alt={file.name}
-                              className="w-full object-contain h-64"
-                            />
-                          )}
-                          <div className="text-xs text-gray-500 p-2">
-                            {file.createdAt
-                              ? `Uploaded: ${new Date(
-                                  file.createdAt
-                                ).toLocaleString()}`
-                              : ""}
-                          </div>
-                        </div>
-                      );
-                    }
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

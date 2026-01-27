@@ -2,26 +2,35 @@
 
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Spin, Select, message } from "antd";
+import { Spin, Select, message, Modal } from "antd";
 import { useRouter } from "next/navigation";
-import api from "@/lib/api";
+import bpi from "@/lib/api";
 import { Eye } from "lucide-react";
+// import bpi from "@/lib/bpi";
 
 export default function DistrictsPage() {
   const [districts, setDistricts] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [selectedDistrict, setSelectedDistrict] = useState<any>(null);
+  const [selectedUser, setSelectedUser] = useState<number | null>(null);
 
   // 🔹 Fetch Districts and Users
   const fetchData = async () => {
     try {
       const [districtRes, userRes] = await Promise.all([
-        api.get("/districts?populate=district_coordinator"),
+        bpi.get(
+          "/districts?populate[district_coordinator][populate][profile]=true",
+        ),
         // api.get("/users"),
-        api.get("/users?filters[role][name][$eq]=District Coordinator"),
+        bpi.get(
+          "/users?filters[role][name][$eq]=District Coordinator&populate[profile]=true",
+        ),
       ]);
       setDistricts(districtRes.data.data);
+      console.log("Districts:", districtRes.data.data);
       setUsers(userRes.data);
     } catch (err) {
       console.error("Error fetching data:", err);
@@ -37,10 +46,10 @@ export default function DistrictsPage() {
 
   const handleAssignCoordinator = async (
     districtId: number,
-    userId: number
+    userId: number,
   ) => {
     try {
-      await api.put(`/districts/${districtId}`, {
+      await bpi.put(`/districts/${districtId}`, {
         data: { district_coordinator: userId },
       });
       message.success("Coordinator assigned successfully");
@@ -86,11 +95,12 @@ export default function DistrictsPage() {
                   <td className="px-4 py-2 font-medium">{d.district_name}</td>
                   <td className="px-4 py-2">{d.state || "—"}</td>
                   <td className="px-4 py-2">
-                    {d.district_coordinator.username}
+                    {d.district_coordinator?.profile?.Full_Name || "—"}
                     <br></br>
-                    {d.district_coordinator.email}
+                    {d.district_coordinator?.username}
                     <br></br>
-                    {d.district_coordinator.Phone_Number}
+
+                    {d.district_coordinator?.profile?.Phone_Number || "—"}
                   </td>
                   {/* <td className="px-4 py-2">
                     <Select
@@ -108,7 +118,19 @@ export default function DistrictsPage() {
                       ))}
                     </Select>
                   </td> */}
-                  <td className="px-4 py-2">
+                  <td className="px-4 py-2 flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedDistrict(d);
+                        setSelectedUser(d.district_coordinator?.id || null);
+                        setAssignModalOpen(true);
+                      }}
+                    >
+                      Assign Coordinator
+                    </Button>
+
                     <Button
                       variant="outline"
                       size="sm"
@@ -124,6 +146,58 @@ export default function DistrictsPage() {
           </table>
         </div>
       </div>
+
+      <Modal
+        title={`Assign Coordinator - ${selectedDistrict?.district_name || ""}`}
+        open={assignModalOpen}
+        onCancel={() => setAssignModalOpen(false)}
+        onOk={async () => {
+          if (!selectedUser || !selectedDistrict) {
+            message.warning("Please select a coordinator");
+            return;
+          }
+
+          try {
+            await bpi.put(`/districts/${selectedDistrict.documentId}`, {
+              data: {
+                district_coordinator: selectedUser,
+              },
+            });
+
+            message.success("Coordinator assigned successfully");
+            setAssignModalOpen(false);
+            setSelectedDistrict(null);
+            setSelectedUser(null);
+            fetchData();
+          } catch (err) {
+            console.error(err);
+            message.error("Failed to assign coordinator");
+          }
+        }}
+        okText="Assign"
+      >
+        <Select
+          style={{ width: "100%" }}
+          placeholder="Select District Coordinator"
+          value={selectedUser}
+          onChange={(val) => setSelectedUser(val)}
+          showSearch
+          optionFilterProp="label"
+        >
+          {users.map((u) => (
+            <Select.Option
+              key={u.id}
+              value={u.id}
+              label={`${u.username} (${u.email})`}
+            >
+              <div className="flex flex-col">
+                <span className="font-medium">{u.profile?.Full_Name}</span>
+                <span className="text-xs text-gray-500">{u.email}</span>
+              </div>
+            </Select.Option>
+          ))}
+        </Select>
+      </Modal>
     </div>
   );
 }

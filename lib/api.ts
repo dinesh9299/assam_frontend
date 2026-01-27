@@ -59,7 +59,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from "axios";
 
 const api: AxiosInstance = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || "http://183.82.117.36:1339/api",
+  baseURL: process.env.NEXT_PUBLIC_API_URL,
 });
 
 // ✅ Request interceptor to add Bearer token and check expiration

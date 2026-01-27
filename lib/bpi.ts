@@ -1,10 +1,11 @@
 import axios from "axios";
 import { message } from "antd";
 
-const BASE_URL = "https://biharelection.brihaspathi.com/api";
+const BASE_URL = "http://127.0.0.1:1336/api";
 
 // 💥 Full-access token (use only for secure admin dashboards)
-const ADMIN_TOKEN ="3e50cbcb7b267e89f1fc05d5f79770468f97a8f296258142099d993a0999c8329439e5e435b11b94929188200ca62593f7a3185471e1a25273a3d392091aeac87648e12d5f00b34f1647d69c8f5835b5465833214d44dd718b4fadd45cfc86ab28e21dcedf91b962ea50e8b77bd17ba592d986348f33422c5710a8a572087a0d"
+const ADMIN_TOKEN =
+  "9a2f5bdac92f751fab9acf3590c535de7936c44b2bd199599aeec837ebdd169801bed114973bddef62cda0763a186d820e95e60f0c3fc01490cd25340726411fc731912c4307b8c70a9212dfecf680945ff58b32cbb5ea1e2392c27d023dfe4fe56d53363394ec0e6ce3eedc79fb9683ececd6e3f30480a2655c6f1e3e266bdc";
 
 // ✅ Create Axios instance
 const bpi = axios.create({
@@ -29,7 +30,7 @@ bpi.interceptors.response.use(
       message.error("Forbidden — your token lacks access rights.");
     }
     return Promise.reject(error);
-  }
+  },
 );
 
 export default bpi;

@@ -37,69 +37,30 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      // STEP 1️⃣ Try Strapi default user login
-      let data = null;
-      let isAppUser = false;
+      // STEP 1️⃣ Login with /auth/local (single API call)
+      const res = await api.post("/auth/local?populate=role", {
+        identifier: credentials.username,
+        password: credentials.password,
+      });
 
-      try {
-        const res = await api.post("/auth/local", {
-          identifier: credentials.username,
-          password: credentials.password,
-        });
+      const data = res.data;
+      console.log("✅ Logged in successfully:", data);
 
-        data = res.data;
-        console.log("✅ Logged in as default user:", data);
+      // ✅ Save JWT in localStorage (for frontend API calls)
+      localStorage.setItem("token", data.jwt);
+      localStorage.setItem(
+        "tokenExpiration",
+        (Date.now() + 24 * 60 * 60 * 1000).toString(),
+      );
 
-        // ✅ Save JWT in localStorage (for frontend API calls)
-        localStorage.setItem("token", data.jwt);
-        localStorage.setItem(
-          "tokenExpiration",
-          (Date.now() + 24 * 60 * 60 * 1000).toString()
-        );
-      } catch (defaultErr: any) {
-        console.warn(
-          "Default user login failed, trying App User...",
-          defaultErr.message
-        );
+      const userRes = await api.get("/users/me?populate=*");
+      const userData = userRes.data;
+      const roleName = userData?.role?.name?.toLowerCase();
+      const username = userData?.username;
 
-        // STEP 2️⃣ Try App User login
-        const res2 = await api.post("/app-user/login", {
-          email: credentials.username,
-          password: credentials.password,
-        });
+      console.log("👤 User Data:", userData);
 
-        data = res2.data;
-        isAppUser = true;
-        console.log("✅ Logged in as app user:", data);
-
-        // ✅ Save JWT in localStorage (for frontend API calls)
-        localStorage.setItem("token", data.jwt);
-        localStorage.setItem(
-          "tokenExpiration",
-          (Date.now() + 24 * 60 * 60 * 1000).toString()
-        );
-      }
-
-      // STEP 3️⃣ Determine role and username
-      let roleName = "";
-      let username = "";
-
-      if (isAppUser) {
-        roleName = data.user?.role.toLowerCase() || "app-user";
-        username = data.user?.Full_Name || data.user?.email;
-      } else {
-        const userRes = await api.get("/users/me?populate=*");
-        const userData = userRes.data;
-        roleName = userData?.role?.name?.toLowerCase();
-        username = userData?.username;
-      }
-
-      // 🚨 REMOVE THIS OLD CODE:
-      // Cookies.set("token", data.jwt, { expires: 1 });
-      // Cookies.set("role", roleName, { expires: 1 });
-
-      // ✅ REPLACE WITH THIS:
-      // This tells Next.js (server) to set cookies readable by middleware
+      // STEP 3️⃣ Set cookies for middleware
       console.log("🟢 Role to set:", roleName);
       const response = await fetch("/api/auth/set-cookie", {
         method: "POST",
@@ -124,20 +85,17 @@ export default function LoginPage() {
         router.push("/dashboard");
       } else if (roleName === "district coordinator") {
         router.push("/district/dashboard");
-      } else if (
-        roleName.toLowerCase() === "assembly coordinator" ||
-        roleName === "app-user"
-      ) {
+      } else if (roleName === "assembly coordinator") {
         router.push("/assembly/dashboard");
       } else if (roleName === "block coordinator") {
         router.push("/block/dashboard");
       } else if (roleName === "booth coordinator") {
         router.push("/booth/locations");
       } else {
-        router.push("/home"); // default route
+        router.push("/users/add"); // default route
       }
     } catch (err: any) {
-      console.error("❌ Login failed completely:", err);
+      console.error("❌ Login failed:", err);
 
       toast({
         variant: "destructive",

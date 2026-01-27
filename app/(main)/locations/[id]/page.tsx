@@ -8,6 +8,7 @@ import { ArrowLeft, ClipboardList, FileText, X, Wrench } from "lucide-react";
 import { Spin, Modal, Input, Switch, Select, DatePicker, message } from "antd";
 import { useToast } from "@/hooks/use-toast";
 import dayjs from "dayjs";
+import bpi from "@/lib/bpi";
 
 export default function LocationDetailsPage() {
   const { id } = useParams();
@@ -41,7 +42,7 @@ export default function LocationDetailsPage() {
   // 🔹 Fetch BOQs for this location
   const fetchBoqs = async () => {
     try {
-      const res = await api.get(
+      const res = await bpi.get(
         `/boqs?filters[location][documentId][$eq]=${id}&populate=location`
       );
       setBoqs(res.data.data);
@@ -69,7 +70,7 @@ export default function LocationDetailsPage() {
   // 🔹 Fetch location details
   const fetchLocation = async () => {
     try {
-      const res = await api.get(
+      const res = await bpi.get(
         `/locations/${id}?populate=assembly&populate=boqs`
       );
       setLocation(res.data.data);
@@ -85,8 +86,8 @@ export default function LocationDetailsPage() {
   // 🔹 Fetch surveys for this location
   const fetchSurveys = async () => {
     try {
-      const res = await api.get(
-        `/surveys?filters[Booth][documentId][$eq]=${id}&populate=raised_by`
+      const res = await bpi.get(
+        `/surveys?filters[booth][documentId][$eq]=${id}&populate=raised_by`
       );
       setSurveys(res.data.data);
     } catch (err) {
@@ -139,7 +140,7 @@ export default function LocationDetailsPage() {
         const formData = new FormData();
         surveyForm.photos.forEach((file) => formData.append("files", file));
 
-        const uploadRes = await api.post("/upload", formData, {
+        const uploadRes = await bpi.post("/upload", formData, {
           headers: { "Content-Type": "multipart/form-data" },
         });
 
@@ -147,9 +148,9 @@ export default function LocationDetailsPage() {
       }
 
       // 2️⃣ Create survey entry
-      await api.post("/surveys", {
+      await bpi.post("/surveys", {
         data: {
-          Booth: id,
+          booth: id,
           Power_Available: surveyForm.Power_Available,
           Network_Available: surveyForm.Network_Available,
           site_condition: surveyForm.site_condition,
@@ -188,7 +189,7 @@ export default function LocationDetailsPage() {
   const handleBoqSubmit = async () => {
     setIsSubmitting(true);
     try {
-      await api.post("/boqs", {
+      await bpi.post("/boqs", {
         data: {
           location: id,
           kits_required: boqForm.kits_required,

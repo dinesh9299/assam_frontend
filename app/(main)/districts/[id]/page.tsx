@@ -4,8 +4,9 @@ import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Spin, message } from "antd";
 import { Button } from "@/components/ui/button";
-import api from "@/lib/api";
+import bpi from "@/lib/api";
 import { ArrowLeft } from "lucide-react";
+// import bpi from "@/lib/bpi";
 
 export default function DistrictDetailsPage() {
   const { id } = useParams();
@@ -16,8 +17,8 @@ export default function DistrictDetailsPage() {
   // 🔹 Fetch District + Assemblies + Coordinators
   const fetchData = async () => {
     try {
-      const districtRes = await api.get(
-        `/districts/${id}?populate[assemblies][populate]=coordinators`
+      const districtRes = await bpi.get(
+        `/districts/${id}?populate[assemblies][populate]=assembly_coordinator`,
       );
       setDistrict(districtRes.data.data);
       console.log("District details:", districtRes.data.data);

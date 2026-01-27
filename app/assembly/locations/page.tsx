@@ -5,6 +5,7 @@ import axios from "axios";
 import { Input, Pagination } from "antd";
 import bpi from "@/lib/bpi";
 import { useRouter } from "next/navigation";
+import api from "@/lib/api";
 
 const Page = () => {
   const [user, setUser] = useState<any>(null);
@@ -31,15 +32,17 @@ const Page = () => {
         }
 
         // 1️⃣ Fetch the logged-in user
-        const userRes = await axios.get(`${baseurl}/app-user/me?populate=*`, {
+        const userRes = await axios.get(`${baseurl}/users/me?populate=*`, {
           headers: { Authorization: `Bearer ${token}` },
         });
+
+        console.log("🟢 Fetched logged-in user data:", userRes.data);
 
         const currentUser = userRes.data.user;
         setUser(currentUser);
 
         // 2️⃣ Get user’s Assembly_No (from user.assemblies[0])
-        const userAssemblyNo = currentUser?.assemblies?.[0]?.Assembly_No;
+        const userAssemblyNo = userRes.data?.assemblies?.[0]?.Assembly_No;
 
         if (!userAssemblyNo) {
           setError("No Assembly assigned to this user.");
@@ -50,15 +53,15 @@ const Page = () => {
         console.log("🟢 Logged-in user's Assembly_No:", userAssemblyNo);
 
         // 3️⃣ Fetch all assemblies with locations populated
-        const assembliesRes = await bpi.get(
-          "/assemblies?pagination[pageSize]=1000&populate=*"
+        const assembliesRes = await api.get(
+          "/assemblies?pagination[pageSize]=1000&populate=*",
         );
 
         const allAssemblies = assembliesRes.data.data || [];
 
         // 4️⃣ Find the assembly matching user’s Assembly_No
         const matchedAssembly = allAssemblies.find(
-          (asm: any) => asm.Assembly_No === userAssemblyNo
+          (asm: any) => asm.Assembly_No === userAssemblyNo,
         );
 
         if (!matchedAssembly) {
@@ -75,7 +78,7 @@ const Page = () => {
           matchedAssembly.Assembly_Name,
           "with",
           matchedAssembly.locations?.length || 0,
-          "locations"
+          "locations",
         );
       } catch (err: any) {
         console.error("❌ Error fetching data:", err);
@@ -148,7 +151,7 @@ const Page = () => {
                       ? loc?.PS_No?.toString()
                           .toLowerCase()
                           .includes(searchPSNo.toLowerCase())
-                      : true
+                      : true,
                   )
                   .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                   .map((loc: any, idx: number) => (
@@ -179,7 +182,7 @@ const Page = () => {
                       ? loc?.PS_No?.toString()
                           .toLowerCase()
                           .includes(searchPSNo.toLowerCase())
-                      : true
+                      : true,
                   ).length
                 }
                 showSizeChanger

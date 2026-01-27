@@ -3,13 +3,14 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
+import "lucide-react";
+import "framer-motion";
 
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Bihar Election Management System",
-  description:
-    "Comprehensive Bihar Election managemen",
+  description: "Comprehensive Bihar Election managemen",
   generator: "v0.dev",
 };
 

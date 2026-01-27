@@ -27,16 +27,24 @@ export default function AssembliesPage() {
   };
 
   // 🔹 2️⃣ Find district assigned to this coordinator
-  const getDistrictForCoordinator = async (userId: number) => {
+  // 🔹 2️⃣ Find district assigned to this coordinator
+  const getDistrictForCoordinator = async (userData: any) => {
     try {
       const res = await api.get(
-        `/districts?filters[district_coordinator][id][$eq]=${userId}&populate[assemblies][populate]=coordinators`
+        `/districts?filters[district_coordinator][documentId][$eq]=${userData.documentId}&populate[assemblies][populate][0]=assembly_coordinator&pagination[pageSize]=1000`,
       );
 
       if (res.data.data.length > 0) {
         const districtData = res.data.data[0];
         setDistrict(districtData);
         setAssemblies(districtData.assemblies || []);
+        // ✅ Cache the data
+        sessionStorage.setItem("user", JSON.stringify(userData));
+        sessionStorage.setItem("district", JSON.stringify(districtData));
+        sessionStorage.setItem(
+          "assemblies",
+          JSON.stringify(districtData.assemblies || []),
+        );
       } else {
         message.warning("No district assigned to this coordinator.");
       }
@@ -49,11 +57,7 @@ export default function AssembliesPage() {
   };
 
   // normalize coordinator info from several possible shapes
-  const getCoordinatorInfo = (assembly: any) => {
-    // possible shapes:
-    // assembly.coordinator
-    // assembly.coordinators -> array
-    // assembly.coordinators.data -> array (Strapi)
+  const getCoordinatorInfo = React.useCallback((assembly: any) => {
     const raw =
       assembly?.coordinator ??
       (Array.isArray(assembly?.coordinators)
@@ -63,33 +67,63 @@ export default function AssembliesPage() {
       assembly;
 
     const attrs = raw?.attributes ?? raw ?? {};
-    const name = attrs.Full_Name ?? attrs.full_name ?? attrs.name ?? "—";
-    const phone = attrs.Phone_Number ?? attrs.phone ?? "—";
-    const email = attrs.email ?? "—";
-    return { name, phone, email };
-  };
-
-  useEffect(() => {
-    (async () => {
-      const userData = await getUser();
-      if (userData?.id) {
-        await getDistrictForCoordinator(userData.id);
-      } else {
-        setLoading(false);
-      }
-    })();
+    return {
+      name: attrs.Full_Name ?? attrs.full_name ?? attrs.name ?? "—",
+      phone: attrs.Phone_Number ?? attrs.phone ?? "—",
+      email: attrs.email ?? "—",
+    };
   }, []);
 
-  if (loading)
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setLoading(true);
+
+        // 🔹 Check for cached data (makes reloads instant)
+        const cachedUser = sessionStorage.getItem("user");
+        const cachedDistrict = sessionStorage.getItem("district");
+        const cachedAssemblies = sessionStorage.getItem("assemblies");
+
+        if (cachedUser && cachedDistrict && cachedAssemblies) {
+          setUser(JSON.parse(cachedUser));
+          setDistrict(JSON.parse(cachedDistrict));
+          setAssemblies(JSON.parse(cachedAssemblies));
+          setLoading(false);
+          return;
+        }
+
+        // 🔹 Fetch user first
+        const userRes = await api.get("/users/me?populate=*");
+        const userData = userRes.data;
+        setUser(userData);
+
+        // ✅ Fetch district using the helper function
+        await getDistrictForCoordinator(userData);
+      } catch (err) {
+        console.error("Error loading data:", err);
+        message.error("Failed to fetch assemblies or district.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    // Small delay to allow UI paint first
+    const timer = setTimeout(() => loadData(), 150);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (loading) {
     return (
-      <div className="flex justify-center items-center h-screen">
-        <Spin size="large" />
+      <div className="flex flex-col justify-center items-center h-screen bg-gray-50">
+        <Spin size="large" tip="Loading assemblies..." />
+        <p className="mt-4 text-gray-500">Please wait while we fetch data</p>
       </div>
     );
+  }
 
   return (
-    <div className="">
-      <div className="w-full mx-auto bg-white  rounded-2xl p-8">
+    <div className="min-h-screen bg-gray-50 py-8 px-4 transition-all duration-300">
+      <div className="w-full mx-auto bg-white rounded-2xl shadow-md p-8 hover:shadow-lg transition-all">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-2xl font-semibold text-gray-800">
             Assemblies under{" "}
@@ -120,7 +154,9 @@ export default function AssembliesPage() {
                   return (
                     <tr
                       key={assembly.documentId}
-                      className="border-b hover:bg-gray-50 cursor-pointer"
+                      className={`border-b hover:bg-gray-50 cursor-pointer ${
+                        index % 2 === 0 ? "bg-white" : "bg-gray-50"
+                      }`}
                     >
                       <td className="px-4 py-2">{index + 1}</td>
                       <td className="px-4 py-2">{assembly.Assembly_No}</td>
@@ -140,9 +176,14 @@ export default function AssembliesPage() {
                       <td className="px-4 py-2">
                         <Button
                           className="bg-blue-500 hover:bg-blue-600 text-white"
+                          onMouseEnter={() =>
+                            router.prefetch(
+                              `/district/assemblies/${assembly.documentId}`,
+                            )
+                          }
                           onClick={() =>
                             router.push(
-                              `/district/assemblies/${assembly.documentId}`
+                              `/district/assemblies/${assembly.documentId}`,
                             )
                           }
                         >

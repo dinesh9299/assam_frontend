@@ -5,9 +5,10 @@ import * as XLSX from "xlsx";
 import { FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import api from "@/lib/api";
-import { Input, Select } from "antd"; // using antd select for quick dropdown
+import bpi from "@/lib/api";
+import { Input, Select, Spin } from "antd"; // using antd select for quick dropdown
 import { useRouter } from "next/navigation";
+// import api from "@/lib/bpi";
 
 export default function UploadAssembliesAndLocationsPage() {
   const { toast } = useToast();
@@ -29,6 +30,28 @@ export default function UploadAssembliesAndLocationsPage() {
   const [searchTerm, setSearchTerm] = useState<string>("");
   const searchDebounce = useRef<number | null>(null);
 
+  // Form states for manual creation
+  const [showForms, setShowForms] = useState(false);
+  const [districtForm, setDistrictForm] = useState({
+    district_name: "",
+    state: "",
+  });
+  const [assemblyForm, setAssemblyForm] = useState({
+    Assembly_Name: "",
+    Assembly_No: "",
+    district: "",
+  });
+  const [locationForm, setLocationForm] = useState({
+    PS_Name: "",
+    PS_No: "",
+    PS_Location: "",
+    Latitude: "",
+    Longitude: "",
+    assembly: "",
+    district: "",
+  });
+  const [formLoading, setFormLoading] = useState(false);
+
   // locations already page-scoped, so paginatedLocations === locations
   const paginatedLocations = locations;
 
@@ -40,9 +63,9 @@ export default function UploadAssembliesAndLocationsPage() {
     pSize: number | "all",
     search = "",
     assemblyId?: string,
-    districtId?: string
+    districtId?: string,
   ) => {
-    let base = "/locations?populate=assembly.district";
+    let base = "/locations?populate=assembly";
     if (pSize !== "all")
       base += `&pagination[page]=${page}&pagination[pageSize]=${pSize}`;
     if (assemblyId && assemblyId !== "all")
@@ -62,7 +85,7 @@ export default function UploadAssembliesAndLocationsPage() {
     pSize: number | "all" = pageSize,
     search = searchTerm,
     districtId = selectedDistrict,
-    assemblyId = selectedAssembly
+    assemblyId = selectedAssembly,
   ) => {
     try {
       setLoading(true);
@@ -77,9 +100,9 @@ export default function UploadAssembliesAndLocationsPage() {
             chunk,
             search,
             assemblyId,
-            districtId
+            districtId,
           );
-          const res = await api.get(`${url}`);
+          const res = await bpi.get(`${url}`);
           const data = res.data.data || [];
           const metaTotal = res.data.meta?.pagination?.total ?? null;
           if (metaTotal !== null) setTotalLocations(metaTotal);
@@ -94,9 +117,9 @@ export default function UploadAssembliesAndLocationsPage() {
           pSize,
           search,
           assemblyId,
-          districtId
+          districtId,
         );
-        const res = await api.get(url);
+        const res = await bpi.get(url);
         setLocations(res.data.data || []);
         const total =
           res.data.meta?.pagination?.total ?? res.data.data?.length ?? 0;
@@ -111,14 +134,13 @@ export default function UploadAssembliesAndLocationsPage() {
 
   const fetchDistricts = async () => {
     try {
-      const res = await api.get("/districts?pagination[pageSize]=1000");
+      const res = await bpi.get("/districts?pagination[pageSize]=1000");
       setDistricts(res.data.data);
     } catch (err) {
       console.error("Error fetching districts:", err);
     }
   };
 
-  // 🔹 Fetch Assemblies
   const fetchAssemblies = async (districtId?: string) => {
     try {
       let url = "/assemblies?pagination[pageSize]=1000&populate=district";
@@ -126,7 +148,9 @@ export default function UploadAssembliesAndLocationsPage() {
         url += `&filters[district][id][$eq]=${districtId}`;
       }
 
-      const res = await api.get(url);
+      console.log("Fetching assemblies with URL:", url);
+      const res = await bpi.get(url);
+      console.log("Fetched assemblies:", res.data.data);
       setAssemblies(res.data.data);
     } catch (err) {
       console.error("Error fetching assemblies:", err);
@@ -134,10 +158,19 @@ export default function UploadAssembliesAndLocationsPage() {
   };
 
   useEffect(() => {
-    fetchDistricts();
-    fetchAssemblies();
-    // initial small page fetch
-    fetchLocations(1, 50, "");
+    const loadData = async () => {
+      try {
+        setLoading(true);
+        await Promise.all([fetchDistricts(), fetchAssemblies()]);
+        setTimeout(() => fetchLocations(1, 50, ""), 300); // small delay
+      } catch (err) {
+        console.error("Error loading data:", err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadData();
   }, []);
 
   // handle search with debounce
@@ -158,7 +191,7 @@ export default function UploadAssembliesAndLocationsPage() {
       pageSize === "all" ? "all" : pageSize,
       searchTerm,
       selectedDistrict,
-      selectedAssembly
+      selectedAssembly,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, pageSize, selectedDistrict, selectedAssembly]);
@@ -184,15 +217,15 @@ export default function UploadAssembliesAndLocationsPage() {
       const rows: any[] = XLSX.utils.sheet_to_json(sheet);
 
       // 🔹 Fetch existing districts (to avoid duplicates)
-      const existingDistrictsRes = await api.get(
-        "/districts?pagination[pageSize]=1000"
+      const existingDistrictsRes = await bpi.get(
+        "/districts?pagination[pageSize]=1000",
       );
       const districtMap = existingDistrictsRes.data.data.reduce(
         (acc: any, d: any) => {
           acc[d.district_name.trim().toLowerCase()] = d.documentId;
           return acc;
         },
-        {}
+        {},
       );
 
       let uploadedCount = 0;
@@ -210,7 +243,7 @@ export default function UploadAssembliesAndLocationsPage() {
         // 🟢 Ensure district exists
         let districtId = districtMap[districtName.toLowerCase()];
         if (!districtId) {
-          const createDistrict = await api.post("/districts", {
+          const createDistrict = await bpi.post("/districts", {
             data: {
               district_name: districtName,
               state: state || null,
@@ -218,20 +251,22 @@ export default function UploadAssembliesAndLocationsPage() {
               // later you can add "district_coordinator" here if you know the user id
             },
           });
+
+          console.log("Created district:", createDistrict);
           districtId = createDistrict.data.data.documentId;
           districtMap[districtName.toLowerCase()] = districtId;
         }
 
         // 🟢 Check if assembly exists
-        const existing = await api.get(
+        const existing = await bpi.get(
           `/assemblies?filters[Assembly_No][$eq]=${encodeURIComponent(
-            assemblyNo
-          )}`
+            assemblyNo,
+          )}`,
         );
         if (existing.data.data.length) continue;
 
         // 🟢 Create new assembly linked to district
-        await api.post("/assemblies", {
+        await bpi.post("/assemblies", {
           data: {
             Assembly_No: assemblyNo,
             Assembly_Name: assemblyName,
@@ -283,8 +318,8 @@ export default function UploadAssembliesAndLocationsPage() {
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows: any[] = XLSX.utils.sheet_to_json(sheet);
 
-      const assembliesRes = await api.get(
-        "/assemblies?pagination[pageSize]=1000"
+      const assembliesRes = await bpi.get(
+        "/assemblies?pagination[pageSize]=1000",
       );
       const assembliesMap = assembliesRes.data.data.reduce(
         (acc: any, item: any) => {
@@ -292,16 +327,16 @@ export default function UploadAssembliesAndLocationsPage() {
             acc[item.Assembly_No.toString().trim()] = item.documentId;
           return acc;
         },
-        {}
+        {},
       );
 
-      const existingRes = await api.get(
-        "/locations?pagination[pageSize]=10000&populate=assembly"
+      const existingRes = await bpi.get(
+        "/locations?pagination[pageSize]=10000&populate=assembly",
       );
       const existingSet = new Set(
         existingRes.data.data.map((loc: any) =>
-          `${loc.assembly?.Assembly_No || "none"}_${loc.PS_No}`.toLowerCase()
-        )
+          `${loc.assembly?.Assembly_No || "none"}_${loc.PS_No}`.toLowerCase(),
+        ),
       );
 
       const seenInExcel = new Set<string>();
@@ -337,8 +372,7 @@ export default function UploadAssembliesAndLocationsPage() {
         }
 
         seenInExcel.add(psKey);
-
-        await api.post("/locations", {
+        await bpi.post("/locations", {
           data: {
             PS_No: psNo,
             PS_Name: psName,
@@ -373,247 +407,677 @@ export default function UploadAssembliesAndLocationsPage() {
     }
   };
 
+  // 🟦 Add District Manually
+  const handleAddDistrict = async () => {
+    if (!districtForm.district_name.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Validation Error",
+        description: "District name is required.",
+      });
+      return;
+    }
+
+    setFormLoading(true);
+    try {
+      await bpi.post("/districts", {
+        data: {
+          district_name: districtForm.district_name,
+          state: districtForm.state || null,
+        },
+      });
+
+      toast({
+        variant: "success",
+        title: "District Added",
+        description: `${districtForm.district_name} added successfully.`,
+      });
+
+      setDistrictForm({ district_name: "", state: "" });
+      fetchDistricts();
+    } catch (err: any) {
+      console.error("Error adding district:", err);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description:
+          err.response?.data?.error?.message || "Failed to add district.",
+      });
+    } finally {
+      setFormLoading(false);
+    }
+  };
+
+  // 🟦 Add Assembly Manually
+  const handleAddAssembly = async () => {
+    if (
+      !assemblyForm.Assembly_Name.trim() ||
+      !assemblyForm.Assembly_No.trim() ||
+      !assemblyForm.district
+    ) {
+      toast({
+        variant: "destructive",
+        title: "Validation Error",
+        description: "Assembly Name, Number, and District are required.",
+      });
+      return;
+    }
+
+    setFormLoading(true);
+    try {
+      await bpi.post("/assemblies", {
+        data: {
+          Assembly_Name: assemblyForm.Assembly_Name,
+          Assembly_No: assemblyForm.Assembly_No,
+          district: assemblyForm.district,
+        },
+      });
+
+      toast({
+        variant: "success",
+        title: "Assembly Added",
+        description: `${assemblyForm.Assembly_Name} added successfully.`,
+      });
+
+      setAssemblyForm({ Assembly_Name: "", Assembly_No: "", district: "" });
+      fetchAssemblies();
+    } catch (err: any) {
+      console.error("Error adding assembly:", err);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description:
+          err.response?.data?.error?.message || "Failed to add assembly.",
+      });
+    } finally {
+      setFormLoading(false);
+    }
+  };
+
+  // 🟦 Add Location Manually
+  const handleAddLocation = async () => {
+    if (
+      !locationForm.PS_Name.trim() ||
+      !locationForm.PS_No.trim() ||
+      !locationForm.assembly
+    ) {
+      toast({
+        variant: "destructive",
+        title: "Validation Error",
+        description: "PS Name, PS No, and Assembly are required.",
+      });
+      return;
+    }
+
+    setFormLoading(true);
+    try {
+      await bpi.post("/locations", {
+        data: {
+          PS_Name: locationForm.PS_Name,
+          PS_No: locationForm.PS_No,
+          PS_Location: locationForm.PS_Location || null,
+          assembly: locationForm.assembly,
+          Latitude: locationForm.Latitude || null,
+          Longitude: locationForm.Longitude || null,
+        },
+      });
+
+      toast({
+        variant: "success",
+        title: "Location Added",
+        description: `${locationForm.PS_Name} added successfully.`,
+      });
+
+      setLocationForm({
+        PS_Name: "",
+        PS_No: "",
+        PS_Location: "",
+        Latitude: "",
+        Longitude: "",
+        assembly: "",
+        district: "",
+      });
+      fetchLocations();
+    } catch (err: any) {
+      console.error("Error adding location:", err);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description:
+          err.response?.data?.error?.message || "Failed to add location.",
+      });
+    } finally {
+      setFormLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 ">
-      <div className=" w-full mx-auto bg-white shadow-lg rounded-2xl p-8 space-y-10">
-        {/* 🟪 Assemblies Upload Section 
-        <div>
-          <div className="flex items-center space-x-3 mb-4">
-            <FileSpreadsheet className="w-6 h-6 text-indigo-500" />
-            <h2 className="text-xl font-semibold text-gray-800">
-              Upload Assemblies (LAC)
-            </h2>
-          </div>
-          <div className="flex items-center gap-4">
-            <input
-              type="file"
-              accept=".xlsx,.xls"
-              onChange={(e) => setAssemblyFile(e.target.files?.[0] || null)}
-            />
-            <Button
-              onClick={handleAssemblyUpload}
-              disabled={isUploading}
-              className="bg-indigo-500 hover:bg-indigo-600 text-white"
-            >
-              {isUploading ? "Uploading..." : "Upload Assemblies"}
-            </Button>
-          </div>
+      {loading ? (
+        <div className="space-y-3 flex justify-center h-screen items-center align-middle border  animate-pulse">
+          <Spin size="large" />
         </div>
-	*/}
+      ) : (
+        <div className="overflow-x-auto border rounded-lg">
+          {/* existing table here */}
+          <div className=" w-full mx-auto bg-white shadow-lg rounded-2xl p-8 space-y-10">
+            {/* 🟪 Assemblies Upload Section 	*/}
 
-        {/* <hr className="my-6" /> */}
+            <div>
+              <div className="flex items-center space-x-3 mb-4">
+                <FileSpreadsheet className="w-6 h-6 text-indigo-500" />
+                <h2 className="text-xl font-semibold text-gray-800">
+                  Upload Assemblies (LAC)
+                </h2>
+              </div>
+              <div className="flex items-center gap-4">
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => setAssemblyFile(e.target.files?.[0] || null)}
+                />
+                <Button
+                  onClick={handleAssemblyUpload}
+                  disabled={isUploading}
+                  className="bg-indigo-500 hover:bg-indigo-600 text-white"
+                >
+                  {isUploading ? "Uploading..." : "Upload Assemblies"}
+                </Button>
+              </div>
+            </div>
 
-        {/* 🟩 Locations Upload Section
-        <div>
-          <div className="flex items-center space-x-3 mb-4">
-            <FileSpreadsheet className="w-6 h-6 text-amber-500" />
-            <h2 className="text-xl font-semibold text-gray-800">
-              Upload Locations (Polling Stations)
-            </h2>
-          </div>
-          <div className="flex items-center gap-4">
-            <input
-              type="file"
-              accept=".xlsx,.xls"
-              onChange={(e) => setLocationFile(e.target.files?.[0] || null)}
-            />
-            <Button
-              onClick={handleLocationUpload}
-              disabled={isUploading}
-              className="bg-amber-500 hover:bg-amber-600 text-white"
-            >
-              {isUploading ? "Uploading..." : "Upload Locations"}
-            </Button>
-          </div>
-        </div>
-*/}
+            {/* <hr className="my-6" /> */}
 
-        {/* Progress Bar */}
-        {isUploading && (
-          <div className="w-full bg-gray-200 rounded-full h-3 mt-6">
-            <div
-              className="bg-gradient-to-r from-indigo-500 to-amber-500 h-3 rounded-full transition-all duration-300"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-        )}
+            {/* 🟩 Locations Upload Section*/}
 
-        {/* 🔍 Filter and List */}
-        {/* 🔍 Filter and List */}
-        <div className="mt-5">
-          <div className="lg:flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-gray-800">
-              Uploaded Locations
-            </h2>
+            <div>
+              <div className="flex items-center space-x-3 mb-4">
+                <FileSpreadsheet className="w-6 h-6 text-amber-500" />
+                <h2 className="text-xl font-semibold text-gray-800">
+                  Upload Locations (Polling Stations)
+                </h2>
+              </div>
+              <div className="flex items-center gap-4">
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => setLocationFile(e.target.files?.[0] || null)}
+                />
+                <Button
+                  onClick={handleLocationUpload}
+                  disabled={isUploading}
+                  className="bg-amber-500 hover:bg-amber-600 text-white"
+                >
+                  {isUploading ? "Uploading..." : "Upload Locations"}
+                </Button>
+              </div>
+            </div>
 
-            <div className="flex flex-wrap items-center gap-4 mb-4">
-              <Input
-                type="search"
-                placeholder="Search by PS No."
-                className="border rounded px-3  w-48"
-                onChange={(e) => onSearchChange(e.target.value)}
-              />
-              {/* 🏛️ District Filter */}
-              <Select
-                style={{ width: 250 }}
-                value={selectedDistrict}
-                onChange={(value) => {
-                  setSelectedDistrict(value);
-                  setSelectedAssembly("all");
-                  fetchAssemblies(value);
-                  setCurrentPage(1);
-                  // fetchLocations will be triggered by effect
-                }}
-                placeholder="Select District"
+            {/* Toggle for Manual Forms */}
+            <div className="flex justify-center mt-6">
+              <Button
+                onClick={() => setShowForms(!showForms)}
+                className="bg-green-500 hover:bg-green-600 text-white"
               >
-                <Select.Option value="all">All Districts</Select.Option>
-                {districts.map((d: any) => (
-                  <Select.Option key={d.id} value={d.id}>
-                    {d.district_name}
-                  </Select.Option>
-                ))}
-              </Select>
+                {showForms ? "Hide Manual Forms" : "Add Manually (Forms)"}
+              </Button>
+            </div>
 
-              {/* 🗳️ Assembly Filter */}
-              <Select
-                style={{ width: 250 }}
-                value={selectedAssembly}
-                onChange={(value) => {
-                  setSelectedAssembly(value);
-                  setCurrentPage(1);
-                  // fetchLocations will be triggered by effect
-                }}
-                placeholder="Select Assembly"
-                disabled={!assemblies.length}
-              >
-                <Select.Option value="all">All Assemblies</Select.Option>
-                {assemblies.map((a: any) => (
-                  <Select.Option key={a.id} value={a.id}>
-                    {a.Assembly_Name} ({a.Assembly_No})
-                  </Select.Option>
-                ))}
-              </Select>
+            {/* 🟦 Manual Entry Forms */}
+            {showForms && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-8 p-6 bg-blue-50 rounded-lg">
+                {/* District Form */}
+                <div className="border rounded-lg p-4 bg-white shadow">
+                  <h3 className="text-lg font-semibold text-gray-800 mb-4">
+                    ➕ Add District
+                  </h3>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        District Name *
+                      </label>
+                      <Input
+                        placeholder="Enter district name"
+                        value={districtForm.district_name}
+                        onChange={(e) =>
+                          setDistrictForm({
+                            ...districtForm,
+                            district_name: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        State
+                      </label>
+                      <Input
+                        placeholder="Enter state (optional)"
+                        value={districtForm.state}
+                        onChange={(e) =>
+                          setDistrictForm({
+                            ...districtForm,
+                            state: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <Button
+                      onClick={handleAddDistrict}
+                      disabled={formLoading}
+                      className="w-full bg-blue-500 hover:bg-blue-600 text-white"
+                    >
+                      {formLoading ? "Adding..." : "Add District"}
+                    </Button>
+                  </div>
+                </div>
 
-              {/* 📊 Page size selection */}
-              <Select
-                style={{ width: 150 }}
-                value={pageSize}
-                onChange={(value) => {
-                  setPageSize(value);
-                  setCurrentPage(1);
-                }}
-              >
-                <Select.Option value={50}>Show 50</Select.Option>
-                <Select.Option value={100}>Show 100</Select.Option>
-                {/* <Select.Option value={200}>Show 200</Select.Option>
+                {/* Assembly Form */}
+                <div className="border rounded-lg p-4 bg-white shadow">
+                  <h3 className="text-lg font-semibold text-gray-800 mb-4">
+                    ➕ Add Assembly
+                  </h3>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Select District *
+                      </label>
+                      <Select
+                        style={{ width: "100%" }}
+                        placeholder="Select District"
+                        value={assemblyForm.district || undefined}
+                        onChange={(value) =>
+                          setAssemblyForm({ ...assemblyForm, district: value })
+                        }
+                      >
+                        {districts.map((d: any) => (
+                          <Select.Option key={d.id} value={d.id}>
+                            {d.district_name}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Assembly Name *
+                      </label>
+                      <Input
+                        placeholder="Enter assembly name"
+                        value={assemblyForm.Assembly_Name}
+                        onChange={(e) =>
+                          setAssemblyForm({
+                            ...assemblyForm,
+                            Assembly_Name: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Assembly No. *
+                      </label>
+                      <Input
+                        placeholder="Enter assembly number"
+                        value={assemblyForm.Assembly_No}
+                        onChange={(e) =>
+                          setAssemblyForm({
+                            ...assemblyForm,
+                            Assembly_No: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <Button
+                      onClick={handleAddAssembly}
+                      disabled={formLoading}
+                      className="w-full bg-blue-500 hover:bg-blue-600 text-white"
+                    >
+                      {formLoading ? "Adding..." : "Add Assembly"}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Location Form */}
+                <div className="border rounded-lg p-4 bg-white shadow">
+                  <h3 className="text-lg font-semibold text-gray-800 mb-4">
+                    ➕ Add Location
+                  </h3>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Select District *
+                      </label>
+                      <Select
+                        style={{ width: "100%" }}
+                        placeholder="Select District"
+                        value={locationForm.district || undefined}
+                        onChange={(value) => {
+                          setLocationForm({ ...locationForm, district: value });
+                          // Fetch assemblies for the selected district
+                          fetchAssemblies(value);
+                          // Reset assembly when district changes
+                          setLocationForm((prev) => ({
+                            ...prev,
+                            assembly: "",
+                          }));
+                        }}
+                      >
+                        {districts.map((d: any) => (
+                          <Select.Option key={d.id} value={d.id}>
+                            {d.district_name}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Select Assembly *
+                      </label>
+                      <Select
+                        style={{ width: "100%" }}
+                        placeholder="Select Assembly"
+                        value={locationForm.assembly || undefined}
+                        onChange={(value) =>
+                          setLocationForm({ ...locationForm, assembly: value })
+                        }
+                        disabled={!locationForm.district}
+                      >
+                        {assemblies
+                          .filter(
+                            (a: any) =>
+                              a.district?.id === locationForm.district,
+                          )
+                          .map((a: any) => (
+                            <Select.Option key={a.id} value={a.id}>
+                              {a.Assembly_Name}
+                            </Select.Option>
+                          ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        PS Name *
+                      </label>
+                      <Input
+                        placeholder="Enter PS name"
+                        value={locationForm.PS_Name}
+                        onChange={(e) =>
+                          setLocationForm({
+                            ...locationForm,
+                            PS_Name: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        PS No. *
+                      </label>
+                      <Input
+                        placeholder="Enter PS number"
+                        value={locationForm.PS_No}
+                        onChange={(e) =>
+                          setLocationForm({
+                            ...locationForm,
+                            PS_No: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Location (Village)
+                      </label>
+                      <Input
+                        placeholder="Enter village/location"
+                        value={locationForm.PS_Location}
+                        onChange={(e) =>
+                          setLocationForm({
+                            ...locationForm,
+                            PS_Location: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                          Latitude
+                        </label>
+                        <Input
+                          placeholder="Lat"
+                          value={locationForm.Latitude}
+                          onChange={(e) =>
+                            setLocationForm({
+                              ...locationForm,
+                              Latitude: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                          Longitude
+                        </label>
+                        <Input
+                          placeholder="Long"
+                          value={locationForm.Longitude}
+                          onChange={(e) =>
+                            setLocationForm({
+                              ...locationForm,
+                              Longitude: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                    <Button
+                      onClick={handleAddLocation}
+                      disabled={formLoading}
+                      className="w-full bg-blue-500 hover:bg-blue-600 text-white"
+                    >
+                      {formLoading ? "Adding..." : "Add Location"}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Progress Bar */}
+            {isUploading && (
+              <div className="w-full bg-gray-200 rounded-full h-3 mt-6">
+                <div
+                  className="bg-gradient-to-r from-indigo-500 to-amber-500 h-3 rounded-full transition-all duration-300"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            )}
+
+            {/* 🔍 Filter and List */}
+            {/* 🔍 Filter and List */}
+            <div className="mt-5">
+              <div className="lg:flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-gray-800">
+                  Uploaded Locations
+                </h2>
+
+                <div className="flex flex-wrap items-center gap-4 mb-4">
+                  <Input
+                    type="search"
+                    placeholder="Search by PS No."
+                    className="border rounded px-3  w-48"
+                    onChange={(e) => onSearchChange(e.target.value)}
+                  />
+                  {/* 🏛️ District Filter */}
+                  <Select
+                    style={{ width: 250 }}
+                    value={selectedDistrict}
+                    onChange={(value) => {
+                      setSelectedDistrict(value);
+                      setSelectedAssembly("all");
+                      fetchAssemblies(value);
+                      setCurrentPage(1);
+                      // fetchLocations will be triggered by effect
+                    }}
+                    placeholder="Select District"
+                  >
+                    <Select.Option value="all">All Districts</Select.Option>
+                    {districts.map((d: any) => (
+                      <Select.Option key={d.id} value={d.id}>
+                        {d.district_name}
+                      </Select.Option>
+                    ))}
+                  </Select>
+
+                  {/* 🗳️ Assembly Filter */}
+                  <Select
+                    style={{ width: 250 }}
+                    value={selectedAssembly}
+                    onChange={(value) => {
+                      setSelectedAssembly(value);
+                      setCurrentPage(1);
+                      // fetchLocations will be triggered by effect
+                    }}
+                    placeholder="Select Assembly"
+                    disabled={!assemblies.length}
+                  >
+                    <Select.Option value="all">All Assemblies</Select.Option>
+                    {assemblies.map((a: any) => (
+                      <Select.Option key={a.id} value={a.id}>
+                        {a.Assembly_Name} ({a.Assembly_No})
+                      </Select.Option>
+                    ))}
+                  </Select>
+
+                  {/* 📊 Page size selection */}
+                  <Select
+                    style={{ width: 150 }}
+                    value={pageSize}
+                    onChange={(value) => {
+                      setPageSize(value);
+                      setCurrentPage(1);
+                    }}
+                  >
+                    <Select.Option value={50}>Show 50</Select.Option>
+                    <Select.Option value={100}>Show 100</Select.Option>
+                    {/* <Select.Option value={200}>Show 200</Select.Option>
                 <Select.Option value={500}>Show 500</Select.Option>
                 <Select.Option value={"all"}>Show All</Select.Option> */}
-              </Select>
-            </div>
-          </div>
+                  </Select>
+                </div>
+              </div>
 
-          {/* 🧾 Locations Table */}
-          <div className="overflow-x-auto border rounded-lg">
-            <table className="min-w-full text-sm border-collapse">
-              <thead>
-                <tr className="bg-gradient-to-b from-blue-50 to-blue-50 text-gray-800 font-semibold text-left">
-                  <th className="px-4 py-2">#</th>
-                  <th className="px-4 py-2">PS Name</th>
-                  <th className="px-4 py-2">PS No.</th>
-                  <th className="px-4 py-2">Location</th>
-                  <th className="px-4 py-2">Assembly</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedLocations.length ? (
-                  paginatedLocations.map((loc, index) => (
-                    <tr
-                      key={loc.documentId}
-                      className="border-b hover:bg-gradient-to-b hover:from-blue-50 hover:to-blue-50 cursor-pointer text-gray-700"
-                      onClick={() =>
-                        router.push(`/locations/${loc.documentId}`)
-                      }
-                    >
-                      <td className="px-4 py-2">
-                        {(currentPage - 1) *
-                          (pageSize === "all"
-                            ? paginatedLocations.length
-                            : (pageSize as number)) +
-                          index +
-                          1}
-                      </td>
-                      <td className="px-4 py-2 font-medium">{loc.PS_Name}</td>
-                      <td className="px-4 py-2">{loc.PS_No || "—"}</td>
-                      <td className="px-4 py-2">{loc.PS_Location || "—"}</td>
-                      <td className="px-4 py-2">
-                        {loc.assembly?.Assembly_Name || "—"}
-                      </td>
+              {/* 🧾 Locations Table */}
+              <div className="overflow-x-auto border rounded-lg">
+                <table className="min-w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-gradient-to-b from-blue-50 to-blue-50 text-gray-800 font-semibold text-left">
+                      <th className="px-4 py-2">#</th>
+                      <th className="px-4 py-2">PS Name</th>
+                      <th className="px-4 py-2">PS No.</th>
+                      <th className="px-4 py-2">Location</th>
+                      <th className="px-4 py-2">Assembly</th>
                     </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="text-center text-gray-500 py-4 italic"
+                  </thead>
+                  <tbody>
+                    {paginatedLocations.length ? (
+                      paginatedLocations.map((loc, index) => (
+                        <tr
+                          key={loc.documentId}
+                          className="border-b hover:bg-gradient-to-b hover:from-blue-50 hover:to-blue-50 cursor-pointer text-gray-700"
+                          onClick={() =>
+                            router.push(`/locations/${loc.documentId}`)
+                          }
+                        >
+                          <td className="px-4 py-2">
+                            {(currentPage - 1) *
+                              (pageSize === "all"
+                                ? paginatedLocations.length
+                                : (pageSize as number)) +
+                              index +
+                              1}
+                          </td>
+                          <td className="px-4 py-2 font-medium">
+                            {loc.PS_Name}
+                          </td>
+                          <td className="px-4 py-2">{loc.PS_No || "—"}</td>
+                          <td className="px-4 py-2">
+                            {loc.PS_Location || "—"}
+                          </td>
+                          <td className="px-4 py-2">
+                            {loc.assembly?.Assembly_Name || "—"}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="text-center text-gray-500 py-4 italic"
+                        >
+                          No locations found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 🧭 Pagination Controls (server-driven) */}
+              {pageSize !== "all" && totalLocations > (pageSize as number) && (
+                <div className="flex items-center justify-between mt-6">
+                  <div className="text-sm text-gray-600">
+                    Showing{" "}
+                    <strong>
+                      {(currentPage - 1) * (pageSize as number) + 1}-
+                      {Math.min(
+                        currentPage * (pageSize as number),
+                        totalLocations,
+                      )}
+                    </strong>{" "}
+                    of <strong>{totalLocations}</strong> entries
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <Button
+                      variant="outline"
+                      disabled={currentPage === 1}
+                      onClick={() => {
+                        setCurrentPage((p) => Math.max(p - 1, 1));
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
                     >
-                      No locations found.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* 🧭 Pagination Controls (server-driven) */}
-          {pageSize !== "all" && totalLocations > (pageSize as number) && (
-            <div className="flex items-center justify-between mt-6">
-              <div className="text-sm text-gray-600">
-                Showing{" "}
-                <strong>
-                  {(currentPage - 1) * (pageSize as number) + 1}-
-                  {Math.min(currentPage * (pageSize as number), totalLocations)}
-                </strong>{" "}
-                of <strong>{totalLocations}</strong> entries
-              </div>
-
-              <div className="flex items-center gap-3">
-                <Button
-                  variant="outline"
-                  disabled={currentPage === 1}
-                  onClick={() => {
-                    setCurrentPage((p) => Math.max(p - 1, 1));
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                >
-                  Previous
-                </Button>
-                <span className="text-sm">
-                  Page <strong>{currentPage}</strong> of{" "}
-                  {Math.ceil(totalLocations / (pageSize as number))}
-                </span>
-                <Button
-                  variant="outline"
-                  disabled={
-                    currentPage ===
-                    Math.ceil(totalLocations / (pageSize as number))
-                  }
-                  onClick={() => {
-                    setCurrentPage((p) =>
-                      Math.min(
-                        p + 1,
+                      Previous
+                    </Button>
+                    <span className="text-sm">
+                      Page <strong>{currentPage}</strong> of{" "}
+                      {Math.ceil(totalLocations / (pageSize as number))}
+                    </span>
+                    <Button
+                      variant="outline"
+                      disabled={
+                        currentPage ===
                         Math.ceil(totalLocations / (pageSize as number))
-                      )
-                    );
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                >
-                  Next
-                </Button>
-              </div>
+                      }
+                      onClick={() => {
+                        setCurrentPage((p) =>
+                          Math.min(
+                            p + 1,
+                            Math.ceil(totalLocations / (pageSize as number)),
+                          ),
+                        );
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

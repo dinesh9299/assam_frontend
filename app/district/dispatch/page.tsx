@@ -1,9 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Table, message, Spin, Modal, Input, Select, Upload } from "antd";
+import React, { useEffect, useState, useCallback } from "react";
+import {
+  Table,
+  message,
+  Spin,
+  Modal,
+  Input,
+  Select,
+  Upload,
+  Skeleton,
+} from "antd";
 import { Button } from "@/components/ui/button";
-import { UploadOutlined, FileText } from "@ant-design/icons";
+import { UploadOutlined } from "@ant-design/icons";
 import api from "@/lib/api";
 import dayjs from "dayjs";
 
@@ -13,8 +22,10 @@ export default function DistrictDispatchPage() {
   const [assemblies, setAssemblies] = useState<any[]>([]);
   const [dispatches, setDispatches] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tableLoading, setTableLoading] = useState(false); // only table spinner
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
   const [form, setForm] = useState({
     to_assembly: "",
     Material_Name: "",
@@ -25,19 +36,48 @@ export default function DistrictDispatchPage() {
 
   const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
 
-  // 🔹 Fetch logged-in user
-  const fetchUser = async () => {
+  // ✅ 1️⃣ Cached load from sessionStorage
+  const getCachedData = () => {
+    const cachedUser = sessionStorage.getItem("user");
+    const cachedDistrict = sessionStorage.getItem("district");
+    const cachedAssemblies = sessionStorage.getItem("assemblies");
+    return {
+      user: cachedUser ? JSON.parse(cachedUser) : null,
+      district: cachedDistrict ? JSON.parse(cachedDistrict) : null,
+      assemblies: cachedAssemblies ? JSON.parse(cachedAssemblies) : [],
+    };
+  };
+
+  // ✅ 2️⃣ Fetch user (with cache check)
+  const fetchUser = useCallback(async () => {
+    const { user: cachedUser } = getCachedData();
+    if (cachedUser) {
+      setUser(cachedUser);
+      return cachedUser;
+    }
+
     try {
       const res = await api.get("/users/me?populate=*");
+      sessionStorage.setItem("user", JSON.stringify(res.data));
       setUser(res.data);
+      return res.data;
     } catch (err) {
       console.error("Error fetching user:", err);
       message.error("Failed to fetch user details.");
+      return null;
     }
-  };
+  }, []);
 
-  // 🔹 Get District for this Coordinator
-  const fetchDistrict = async (userId: number) => {
+  // ✅ 3️⃣ Fetch district (also caches)
+  const fetchDistrict = useCallback(async (userId: number) => {
+    const { district: cachedDistrict, assemblies: cachedAssemblies } =
+      getCachedData();
+    if (cachedDistrict && cachedAssemblies.length > 0) {
+      setDistrict(cachedDistrict);
+      setAssemblies(cachedAssemblies);
+      return cachedDistrict;
+    }
+
     try {
       const res = await api.get(
         `/districts?filters[district_coordinator][id][$eq]=${userId}&populate[assemblies][populate]=*`
@@ -45,53 +85,69 @@ export default function DistrictDispatchPage() {
       const districtData = res.data.data?.[0];
 
       if (districtData) {
+        sessionStorage.setItem("district", JSON.stringify(districtData));
+        sessionStorage.setItem(
+          "assemblies",
+          JSON.stringify(districtData.assemblies || [])
+        );
         setDistrict(districtData);
         setAssemblies(districtData.assemblies || []);
+        return districtData;
       } else {
         message.warning("No district assigned to you.");
+        return null;
       }
     } catch (err) {
       console.error("Error fetching district:", err);
       message.error("Failed to fetch district details.");
+      return null;
     }
-  };
+  }, []);
 
-  // 🔹 Fetch existing dispatches
-  const fetchDispatches = async (districtDocId: string) => {
+  // ✅ 4️⃣ Fetch dispatches (paginated + lightweight)
+  const fetchDispatches = useCallback(async (districtDocId: string) => {
+    if (!districtDocId) return;
+    setTableLoading(true);
+
     try {
       const res = await api.get(
-        `/dispatches?filters[from_district][documentId][$eq]=${districtDocId}&populate=to_assembly&populate=Photo`
+        `/dispatches?filters[from_district][documentId][$eq]=${districtDocId}&populate=to_assembly&populate=Photo&pagination[pageSize]=20`
       );
       setDispatches(res.data.data || []);
-      console.log("dispatches", res.data.data);
     } catch (err) {
       console.error("Error fetching dispatches:", err);
       message.error("Failed to load dispatch records.");
     } finally {
+      setTableLoading(false);
       setLoading(false);
     }
-  };
-
-  // 🧩 Init
-  useEffect(() => {
-    (async () => {
-      await fetchUser();
-    })();
   }, []);
 
+  // ✅ 5️⃣ Combined initialization (parallel fetch)
   useEffect(() => {
-    if (user?.id) {
-      fetchDistrict(user.id);
-    }
-  }, [user]);
+    const loadData = async () => {
+      setLoading(true);
+      try {
+        const userData = await fetchUser();
+        if (!userData) return;
 
-  useEffect(() => {
-    if (district?.documentId) {
-      fetchDispatches(district.documentId);
-    }
-  }, [district]);
+        // fetch district and dispatches together
+        const districtData = await fetchDistrict(userData.id);
+        if (!districtData) return;
 
-  // 📤 Handle Dispatch Submit
+        await fetchDispatches(districtData.documentId);
+      } catch (err) {
+        console.error("Init error:", err);
+        message.error("Failed to load data.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadData();
+  }, [fetchUser, fetchDistrict, fetchDispatches]);
+
+  // ✅ 6️⃣ Submit new dispatch
   const handleDispatchSubmit = async () => {
     if (!form.to_assembly || !form.Material_Name || !form.Quantity) {
       message.warning("Please fill all required fields.");
@@ -135,6 +191,8 @@ export default function DistrictDispatchPage() {
         Remarks: "",
         Photo: null,
       });
+
+      // ✅ Refresh dispatch list without reloading entire page
       fetchDispatches(district.documentId);
     } catch (err) {
       console.error("Error creating dispatch:", err);
@@ -144,10 +202,11 @@ export default function DistrictDispatchPage() {
     }
   };
 
+  // ✅ 7️⃣ UI
   if (loading)
     return (
-      <div className="flex justify-center items-center h-screen">
-        <Spin size="large" />
+      <div className="flex justify-center items-center h-screen bg-gray-50">
+        <Spin size="large" tip="Loading dispatch data..." />
       </div>
     );
 
@@ -170,8 +229,10 @@ export default function DistrictDispatchPage() {
           </Button>
         </div>
 
-        {/* Dispatch Table */}
-        {dispatches.length === 0 ? (
+        {/* Table or Skeleton */}
+        {tableLoading ? (
+          <Skeleton active paragraph={{ rows: 6 }} />
+        ) : dispatches.length === 0 ? (
           <p className="text-gray-500 italic">No dispatch records yet.</p>
         ) : (
           <div className="overflow-x-auto border rounded-lg">
@@ -190,28 +251,9 @@ export default function DistrictDispatchPage() {
                           .join(", ")
                       : record.to_assembly?.Assembly_Name || "—",
                 },
-
-                {
-                  title: "Material",
-                  dataIndex: "Material_Name",
-                  key: "material",
-                },
-                {
-                  title: "Quantity",
-                  dataIndex: "Quantity",
-                  key: "qty",
-                },
-                {
-                  title: "Dispatched By",
-                  dataIndex: "Dispatched_By",
-                  key: "dispatchedby",
-                },
-                {
-                  title: "Received By",
-                  dataIndex: "Received_By",
-                  key: "receivedby",
-                  render: (val) => val || "—",
-                },
+                { title: "Material", dataIndex: "Material_Name" },
+                { title: "Quantity", dataIndex: "Quantity" },
+                { title: "Dispatched By", dataIndex: "Dispatched_By" },
                 {
                   title: "State",
                   dataIndex: "State",
@@ -235,10 +277,7 @@ export default function DistrictDispatchPage() {
                   render: (date) =>
                     date ? dayjs(date).format("DD MMM YYYY") : "—",
                 },
-                {
-                  title: "Remarks",
-                  dataIndex: "Remarks",
-                },
+                { title: "Remarks", dataIndex: "Remarks" },
                 {
                   title: "Photo",
                   dataIndex: "Photo",
@@ -259,79 +298,58 @@ export default function DistrictDispatchPage() {
         )}
       </div>
 
-      {/* Modal */}
-      <Modal
-        title="Dispatch Material to Assembly"
-        open={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
-        footer={null}
-        centered
-      >
-        <div className="space-y-4">
-          {/* Assembly Dropdown */}
-          <div>
-            <label className="block text-sm font-medium mb-1">
-              Select Assembly
-            </label>
-            <Select
-              placeholder="Select Assembly"
-              style={{ width: "100%" }}
-              value={form.to_assembly}
-              onChange={(val) => setForm({ ...form, to_assembly: val })}
-            >
-              {assemblies.map((a) => (
-                <Select.Option key={a.documentId} value={a.documentId}>
-                  {a.Assembly_Name}
-                </Select.Option>
-              ))}
-            </Select>
-          </div>
+      {/* Lazy-loaded modal (renders only when opened) */}
+      {isModalVisible && (
+        <Modal
+          title="Dispatch Material to Assembly"
+          open={isModalVisible}
+          onCancel={() => setIsModalVisible(false)}
+          footer={null}
+          centered
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">
+                Select Assembly
+              </label>
+              <Select
+                placeholder="Select Assembly"
+                style={{ width: "100%" }}
+                value={form.to_assembly}
+                onChange={(val) => setForm({ ...form, to_assembly: val })}
+              >
+                {assemblies.map((a) => (
+                  <Select.Option key={a.documentId} value={a.documentId}>
+                    {a.Assembly_Name}
+                  </Select.Option>
+                ))}
+              </Select>
+            </div>
 
-          {/* Material Name */}
-          <div>
-            <label className="block text-sm font-medium mb-1">
-              Material Name
-            </label>
             <Input
-              placeholder="Enter material name"
+              placeholder="Material Name"
               value={form.Material_Name}
               onChange={(e) =>
                 setForm({ ...form, Material_Name: e.target.value })
               }
             />
-          </div>
-
-          {/* Quantity */}
-          <div>
-            <label className="block text-sm font-medium mb-1">Quantity</label>
             <Input
               type="number"
-              placeholder="Enter quantity"
+              placeholder="Quantity"
               value={form.Quantity}
               onChange={(e) => setForm({ ...form, Quantity: e.target.value })}
             />
-          </div>
-
-          {/* Remarks */}
-          <div>
-            <label className="block text-sm font-medium mb-1">Remarks</label>
             <Input.TextArea
               rows={3}
-              placeholder="Add remarks"
+              placeholder="Remarks"
               value={form.Remarks}
               onChange={(e) => setForm({ ...form, Remarks: e.target.value })}
             />
-          </div>
 
-          {/* Photo Upload */}
-          <div>
-            <label className="block text-sm font-medium mb-1">
-              Upload Photo (optional)
-            </label>
             <Upload
               beforeUpload={(file) => {
                 setForm({ ...form, Photo: file });
-                return false; // prevent auto upload
+                return false;
               }}
               showUploadList={false}
             >
@@ -344,22 +362,25 @@ export default function DistrictDispatchPage() {
                 className="mt-3 w-32 h-32 object-cover rounded border"
               />
             )}
-          </div>
 
-          <div className="flex justify-end gap-3 pt-3">
-            <Button variant="outline" onClick={() => setIsModalVisible(false)}>
-              Cancel
-            </Button>
-            <Button
-              className="bg-blue-500 hover:bg-blue-600 text-white"
-              onClick={handleDispatchSubmit}
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? "Submitting..." : "Submit Dispatch"}
-            </Button>
+            <div className="flex justify-end gap-3 pt-3">
+              <Button
+                variant="outline"
+                onClick={() => setIsModalVisible(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                className="bg-blue-500 hover:bg-blue-600 text-white"
+                onClick={handleDispatchSubmit}
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? "Submitting..." : "Submit Dispatch"}
+              </Button>
+            </div>
           </div>
-        </div>
-      </Modal>
+        </Modal>
+      )}
     </div>
   );
 }

@@ -51,137 +51,36 @@ export default function DistrictCoordinatorDashboardPage() {
     try {
       setLoading(true);
 
-      // 1️⃣ Fetch district and its assemblies
-      const distRes = await api.get(
-        `/districts/${districtId}?populate=assemblies`
-      );
-      const distData = distRes.data.data;
-      setDistrict(distData);
-      const assembliesList = distData.assemblies || [];
+      // ✅ Fetch district data
+      const distRes = await api.get(`/districts/${districtId}`);
+      setDistrict(distRes.data.data);
 
-      // 2️⃣ Count total locations in this district
-      const locCountRes = await api.get(
-        `/locations?filters[assembly][district][documentId][$eq]=${distData.documentId}&pagination[pageSize]=1`
-      );
-      const totalLocations = locCountRes.data.meta?.pagination?.total ?? 0;
+      // ✅ Fetch all data from your optimized backend endpoint
+      const dashRes = await api.get(`/dashboard/district/${districtId}`);
+      const d = dashRes.data?.data || {};
 
-      // 3️⃣ Fetch all cameras under district
-      let allCameras: any[] = [];
-      let camPage = 1;
-      while (true) {
-        const res = await api.get(
-          `/cameras?filters[assigned_booth][assembly][district][documentId][$eq]=${distData.documentId}&pagination[page]=${camPage}&pagination[pageSize]=100&populate=assigned_booth.assembly`
-        );
-        const pageData = res.data.data || [];
-        allCameras = [...allCameras, ...pageData];
-        const meta = res.data.meta?.pagination;
-        if (!meta || camPage >= meta.pageCount) break;
-        camPage++;
-      }
+      // ✅ Fetch assembly breakdowns using your batch /dashboard/assemblies
+      const asmRes = await api.get("/dashboard/assemblies");
+      const filteredAssemblies =
+        asmRes.data?.data?.filter(
+          (a: any) => a.district === distRes.data.data.district_name
+        ) || [];
 
-      // ✅ Normalize cameras
-      const normalizedCameras = allCameras.map((c: any) => {
-        const attrs = c.attributes ?? c;
-        const assigned =
-          attrs.assigned_booth?.data?.attributes ??
-          attrs.assigned_booth ??
-          c.assigned_booth;
-        return {
-          id: c.id,
-          Position: attrs.Position ?? attrs.position,
-          state: attrs.state ?? attrs.State,
-          assigned_booth: assigned,
-        };
+      setAssemblies(filteredAssemblies);
+
+      // ✅ Fill summary from backend
+      setSummary({
+        totalAssemblies: d.totalAssemblies || filteredAssemblies.length,
+        totalLocations: d.totalLocations || 0,
+        totalSurveys: d.totalSurveys || 0,
+        raisedSurveys: d.raisedSurveys || 0,
+        totalBoqs: d.totalBoqs || 0,
+        raisedBoqs: d.raisedBoqs || 0,
+        totalInCameras: d.totalInCameras || 0,
+        installedInCameras: d.installedInCameras || 0,
+        totalOutCameras: d.totalOutCameras || 0,
+        installedOutCameras: d.installedOutCameras || 0,
       });
-
-      // ✅ District-level camera summary
-      const installedInCameras = normalizedCameras.filter(
-        (c) => c.Position === "IN" && c.state === "Installed"
-      ).length;
-      const installedOutCameras = normalizedCameras.filter(
-        (c) => c.Position === "OUT" && c.state === "Installed"
-      ).length;
-      const totalInCameras = totalLocations;
-      const totalOutCameras = totalLocations;
-
-      // 4️⃣ Per-Assembly Breakdown
-      const assemblyData = await Promise.all(
-        assembliesList.map(async (assembly) => {
-          const locRes = await api.get(
-            `/locations?filters[assembly][documentId][$eq]=${assembly.documentId}&pagination[pageSize]=1`
-          );
-          const totalLocs = locRes.data.meta?.pagination?.total ?? 0;
-
-          const surveyRes = await api.get(
-            `/surveys?filters[booth][assembly][documentId][$eq]=${assembly.documentId}&pagination[pageSize]=1`
-          );
-          const raisedSurveyCount = surveyRes.data.meta?.pagination?.total ?? 0;
-
-          const boqRes = await api.get(
-            `/boqs?filters[location][assembly][documentId][$eq]=${assembly.documentId}&pagination[pageSize]=1`
-          );
-          const raisedBoqCount = boqRes.data.meta?.pagination?.total ?? 0;
-
-          const cams = normalizedCameras.filter(
-            (c) =>
-              c.assigned_booth?.assembly?.documentId === assembly.documentId
-          );
-          const installedIn = cams.filter(
-            (c) => c.Position === "IN" && c.state === "Installed"
-          ).length;
-          const installedOut = cams.filter(
-            (c) => c.Position === "OUT" && c.state === "Installed"
-          ).length;
-
-          return {
-            id: assembly.documentId,
-            Assembly_Name: assembly.Assembly_Name,
-            Assembly_No: assembly.Assembly_No,
-            locations: totalLocs,
-            raisedSurveys: raisedSurveyCount,
-            raisedBoqs: raisedBoqCount,
-            totalSurveys: totalLocs,
-            totalBoqs: totalLocs,
-            totalInCameras: totalLocs,
-            totalOutCameras: totalLocs,
-            installedInCameras: installedIn,
-            installedOutCameras: installedOut,
-          };
-        })
-      );
-
-      setAssemblies(assemblyData);
-
-      // 5️⃣ Aggregate District Summary
-      const totals = assemblyData.reduce(
-        (acc, a) => {
-          acc.totalAssemblies += 1;
-          acc.totalLocations += a.locations;
-          acc.totalSurveys += a.totalSurveys;
-          acc.raisedSurveys += a.raisedSurveys;
-          acc.totalBoqs += a.totalBoqs;
-          acc.raisedBoqs += a.raisedBoqs;
-          acc.totalInCameras += a.totalInCameras;
-          acc.installedInCameras += a.installedInCameras;
-          acc.totalOutCameras += a.totalOutCameras;
-          acc.installedOutCameras += a.installedOutCameras;
-          return acc;
-        },
-        {
-          totalAssemblies: 0,
-          totalLocations: 0,
-          totalSurveys: 0,
-          raisedSurveys: 0,
-          totalBoqs: 0,
-          raisedBoqs: 0,
-          totalInCameras: 0,
-          installedInCameras: 0,
-          totalOutCameras: 0,
-          installedOutCameras: 0,
-        }
-      );
-
-      setSummary(totals);
     } catch (err: any) {
       console.error("Error loading dashboard:", err);
       toast({
@@ -267,15 +166,15 @@ export default function DistrictCoordinatorDashboardPage() {
           <h2 className="text-lg font-semibold mb-4 text-gray-700">
             Assemblies Summary
           </h2>
-          <div className=" w-full overflow-x-auto">
+          <div className="w-full overflow-x-auto">
             <Table
               dataSource={assemblies}
               pagination={false}
               rowKey="id"
               columns={[
-                { title: "Assembly Name", dataIndex: "Assembly_Name" },
-                { title: "Assembly No", dataIndex: "Assembly_No" },
-                { title: "Total Locations", dataIndex: "locations" },
+                { title: "Assembly Name", dataIndex: "assemblyName" },
+                { title: "Assembly No", dataIndex: "assemblyNo" },
+                { title: "Total Locations", dataIndex: "totalLocations" },
                 { title: "Raised Surveys", dataIndex: "raisedSurveys" },
                 { title: "Raised BOQs", dataIndex: "raisedBoqs" },
                 {
