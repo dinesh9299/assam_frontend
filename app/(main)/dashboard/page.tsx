@@ -13,8 +13,8 @@ import {
   ClipboardList,
   CheckCircle,
 } from "lucide-react";
-import api from "@/lib/api";
-import bpi from "@/lib/bpi";
+import bpi from "@/lib/api";
+// import bpi from "@/lib/bpi";
 
 export default function BiharElectionDashboard() {
   const [loading, setLoading] = useState(true);

@@ -1,7 +1,8 @@
 import axios from "axios";
 import { message } from "antd";
 
-const BASE_URL = "http://127.0.0.1:1336/api";
+// const BASE_URL = "http://127.0.0.1:1336/api";
+const BASE_URL = "http://172.30.0.200:1337/api";
 
 // 💥 Full-access token (use only for secure admin dashboards)
 const ADMIN_TOKEN =
