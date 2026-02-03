@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Spin, message, Select, Input, Pagination } from "antd";
+import { Spin, message, Select, Input, Pagination, Skeleton } from "antd";
 import { Button } from "@/components/ui/button";
 import api from "@/lib/api";
 
@@ -19,6 +19,7 @@ export default function AssemblyDetailsPage() {
     string | null
   >(null);
   const [loading, setLoading] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [editingCoordinators, setEditingCoordinators] = useState(false);
   const [searchPSNo, setSearchPSNo] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -174,7 +175,7 @@ export default function AssemblyDetailsPage() {
   // ✅ Initial load: user → assembly + coordinators
   useEffect(() => {
     (async () => {
-      setLoading(true);
+      setLoadingInitial(true);
       const userData = await fetchUser();
       console.log("Fetched user:", userData);
 
@@ -185,15 +186,26 @@ export default function AssemblyDetailsPage() {
       } else {
         message.warning("User documentId missing — cannot fetch coordinators.");
       }
-      setLoading(false);
+      setLoadingInitial(false);
     })();
   }, [assemblyId]);
 
   // ✅ Loading state
-  if (loading) {
+  if (loadingInitial) {
     return (
-      <div className="flex justify-center items-center h-screen bg-gray-50">
-        <Spin size="large" tip="Loading assembly details..." />
+      <div className="bg-gray-50 min-h-screen p-6">
+        <div className="max-w-6xl mx-auto bg-white shadow-md rounded-2xl p-8">
+          <Skeleton active paragraph={{ rows: 1 }} className="mb-6" />
+          <Skeleton active paragraph={{ rows: 2 }} className="mb-6" />
+          <Skeleton active paragraph={{ rows: 1 }} className="mb-4" />
+          <div className="overflow-x-auto border rounded-lg">
+            <div className="space-y-2">
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} active paragraph={{ rows: 1 }} />
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }

@@ -21,6 +21,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import api from "@/lib/api";
 import { useRouter } from "next/navigation";
+import bpi from "@/lib/bpi";
 
 export default function LoginPage() {
   const [credentials, setCredentials] = useState({
@@ -38,7 +39,7 @@ export default function LoginPage() {
 
     try {
       // STEP 1️⃣ Login with /auth/local (single API call)
-      const res = await api.post("/auth/local?populate=role", {
+      const res = await bpi.post("/auth/local?populate=role", {
         identifier: credentials.username,
         password: credentials.password,
       });

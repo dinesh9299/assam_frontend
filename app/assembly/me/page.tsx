@@ -24,31 +24,40 @@ const AadharVerificationPage = () => {
   const [verifying, setVerifying] = useState(false);
 
   const STRAPI_BASE = process.env.NEXT_PUBLIC_API_URL;
-  const AADHAR_API = "https://aadharverification.womenrider.com/aadhar";
+  const AADHAR_API = "https://aadharverification.womenrider.com/aadhar"; // Fixed trailing spaces
   const AUTH_TOKEN = process.env.NEXT_PUBLIC_AADHAR_BEARER;
 
-  // 🔹 Fetch logged-in user info
+  // 🔹 Fetch logged-in user with profile
   useEffect(() => {
     const fetchUser = async () => {
       try {
         const token = localStorage.getItem("token");
         if (!token) {
-          setError("No token found. Please log in again.");
+          setError("No authentication token found. Please log in again.");
           setLoading(false);
           return;
         }
 
-        const res = await axios.get(`${STRAPI_BASE}/app-user/me?populate=*`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
+        const res = await axios.get(
+          `${STRAPI_BASE}/users/me?populate=profile`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
           },
-        });
+        );
 
-        console.log("✅ User Data:", res.data.user);
-        setUser(res.data.user);
+        const userData = res.data.user || res.data;
+        if (!userData?.profile) {
+          setError("Profile not found. Please contact support.");
+          setLoading(false);
+          return;
+        }
+
+        setUser(userData);
       } catch (err: any) {
         console.error("❌ Error fetching user:", err);
-        setError("Failed to fetch user. Token might be invalid or expired.");
+        setError("Failed to load your profile. Please try again later.");
       } finally {
         setLoading(false);
       }
@@ -57,40 +66,44 @@ const AadharVerificationPage = () => {
     fetchUser();
   }, []);
 
-  // 🔹 Send OTP automatically using user's Aadhaar
+  // 🔹 Send OTP using Aadhaar from profile
   const handleSendOtp = async () => {
-    if (!user?.Aadhar || user.Aadhar.length !== 12) {
-      return message.error("Invalid or missing Aadhaar number in profile.");
+    const aadharNumber = user?.profile?.Aadhar;
+    if (!aadharNumber || aadharNumber.length !== 12) {
+      return message.error(
+        "Invalid or missing Aadhaar number in your profile.",
+      );
     }
 
     try {
       setVerifying(true);
       const res = await axios.post(
         `${AADHAR_API}/send-otp`,
-        { aadharNumber: user.Aadhar },
+        { aadharNumber },
         {
           headers: {
             Authorization: `Bearer ${AUTH_TOKEN}`,
           },
-        }
+        },
       );
 
-      console.log("📤 OTP Sent:", res.data);
       setClientId(res.data.clientId);
       setOtpSent(true);
-      message.success("OTP sent successfully!");
-    } catch (err) {
-      console.error("❌ Error sending OTP:", err);
-      message.error("Failed to send OTP. Try again.");
+      message.success("OTP sent to your Aadhaar-registered mobile number!");
+    } catch (err: any) {
+      console.error("❌ OTP send error:", err);
+      const msg =
+        err?.response?.data?.message || "Failed to send OTP. Please try again.";
+      message.error(msg);
     } finally {
       setVerifying(false);
     }
   };
 
-  // 🔹 Verify OTP and update in Strapi
+  // 🔹 Verify OTP and update profile
   const handleVerifyOtp = async () => {
-    if (!otp || otp.length !== 6) {
-      return message.warning("Please enter a valid 6-digit OTP.");
+    if (!otp || otp.length !== 6 || isNaN(Number(otp))) {
+      return message.warning("Please enter a valid 6-digit numeric OTP.");
     }
 
     try {
@@ -100,49 +113,56 @@ const AadharVerificationPage = () => {
         {
           otp,
           clientId,
-          aadharNumber: user.Aadhar,
+          aadharNumber: user.profile.Aadhar,
         },
         {
           headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
-        }
+        },
       );
 
-      console.log("✅ Verification Response:", verifyRes.data);
-
-      const { data } = verifyRes.data;
-
+      const result = verifyRes.data;
       if (
-        verifyRes.data.message === "OTP VERIFIED" &&
-        data?.status === "success_aadhaar"
+        result.message === "OTP VERIFIED" &&
+        result.data?.status === "success_aadhaar"
       ) {
-        // ✅ Update Strapi user with verified status + optional KYC info
+        // Update app-user (profile) in Strapi
         await axios.put(`${STRAPI_BASE}/app-users/updateAadharVerified`, {
-          documentId: user.documentId,
+          documentId: user.profile.documentId, // ✅ Correct: update the app-user
           verified: true,
           kycDetails: {
-            full_name: data.full_name,
-            dob: data.dob,
-            gender: data.gender,
-            address: data.address,
-            reference_id: data.reference_id,
-            zip: data.zip,
+            full_name: result.data.full_name,
+            dob: result.data.dob,
+            gender: result.data.gender,
+            address: result.data.address,
+            reference_id: result.data.reference_id,
+            zip: result.data.zip,
           },
         });
 
-        message.success("Aadhaar verified successfully ✅");
+        // Update local state
         setUser((prev: any) => ({
           ...prev,
-          aadhar_verified: true,
-          full_name: data.full_name,
-          dob: data.dob,
-          gender: data.gender,
+          profile: {
+            ...prev.profile,
+            aadhar_verified: true,
+            Full_Name: result.data.full_name || prev.profile.Full_Name,
+            dob: result.data.dob,
+            gender: result.data.gender,
+          },
         }));
+
+        message.success("✅ Aadhaar verified successfully!");
       } else {
-        message.error("OTP verification failed. Please try again.");
+        message.error(
+          "Verification failed. Please check the OTP and try again.",
+        );
       }
     } catch (err: any) {
-      console.error("❌ OTP Verify Error:", err);
-      message.error("Verification failed. Please try again.");
+      console.error("❌ Verification error:", err);
+      const msg =
+        err?.response?.data?.message ||
+        "Verification failed. Please try again.";
+      message.error(msg);
     } finally {
       setVerifying(false);
     }
@@ -172,7 +192,9 @@ const AadharVerificationPage = () => {
     );
   }
 
-  // 🔹 Main UI
+  // Safely access profile
+  const profile = user?.profile || {};
+
   return (
     <div className="min-h-screen bg-white py-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-5xl mx-auto">
@@ -194,120 +216,118 @@ const AadharVerificationPage = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column - User Info */}
           <div className="lg:col-span-2 space-y-6">
-            {/* User Profile Card */}
-            {user && (
-              <div className="bg-white rounded-2xl shadow-lg p-8">
-                <h2 className="text-2xl font-bold text-black mb-6 flex items-center gap-2">
-                  <Users className="w-6 h-6 text-blue-500" />
-                  Profile Information
-                </h2>
+            <div className="bg-white rounded-2xl shadow-lg p-8">
+              <h2 className="text-2xl font-bold text-black mb-6 flex items-center gap-2">
+                <Users className="w-6 h-6 text-blue-500" />
+                Profile Information
+              </h2>
 
-                <div className="space-y-4">
-                  {/* Row 1 */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Full Name
-                      </p>
-                      <p className="text-lg font-semibold text-black">
-                        {user.Full_Name || "—"}
-                      </p>
-                    </div>
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Email
-                      </p>
-                      <p className="text-lg font-semibold text-black flex items-center gap-2">
-                        <Mail className="w-4 h-4" />
-                        {user.email || "—"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Row 2 */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Phone Number
-                      </p>
-                      <p className="text-lg font-semibold text-black flex items-center gap-2">
-                        <Phone className="w-4 h-4" />
-                        {user.Phone_Number || "—"}
-                      </p>
-                    </div>
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        District
-                      </p>
-                      <p className="text-lg font-semibold text-black flex items-center gap-2">
-                        <MapPin className="w-4 h-4" />
-                        {user.District || "—"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Row 3 */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Assembly
-                      </p>
-                      <p className="text-lg font-semibold text-black">
-                        {user.Assembly || "—"}
-                      </p>
-                    </div>
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Village
-                      </p>
-                      <p className="text-lg font-semibold text-black">
-                        {user.Village || "—"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Row 4 */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Father's Name
-                      </p>
-                      <p className="text-lg font-semibold text-black">
-                        {user.Father_Name || "—"}
-                      </p>
-                    </div>
-                    <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                      <p className="text-sm text-gray-600 font-medium mb-1">
-                        Mother's Name
-                      </p>
-                      <p className="text-lg font-semibold text-black">
-                        {user.Mother_Name || "—"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Aadhaar */}
-                  <div className="bg-gradient-to-r from-blue-100 to-green-100 p-4 rounded-lg border-2 border-blue-200">
+              <div className="space-y-4">
+                {/* Row 1 */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
                     <p className="text-sm text-gray-600 font-medium mb-1">
-                      Aadhaar Number
+                      Full Name
                     </p>
-                    <p className="text-xl font-bold text-black flex items-center gap-2">
-                      <FileText className="w-5 h-5" />
-                      {user.Aadhar || "—"}
+                    <p className="text-lg font-semibold text-black">
+                      {profile.Full_Name || "—"}
+                    </p>
+                  </div>
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      Email
+                    </p>
+                    <p className="text-lg font-semibold text-black flex items-center gap-2">
+                      <Mail className="w-4 h-4" />
+                      {user.email || "—"}
                     </p>
                   </div>
                 </div>
+
+                {/* Row 2 */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      Phone Number
+                    </p>
+                    <p className="text-lg font-semibold text-black flex items-center gap-2">
+                      <Phone className="w-4 h-4" />
+                      {profile.Phone_Number || "—"}
+                    </p>
+                  </div>
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      District
+                    </p>
+                    <p className="text-lg font-semibold text-black flex items-center gap-2">
+                      <MapPin className="w-4 h-4" />
+                      {profile.District || "—"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Row 3 */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      Assembly
+                    </p>
+                    <p className="text-lg font-semibold text-black">
+                      {profile.Assembly || "—"}
+                    </p>
+                  </div>
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      Village
+                    </p>
+                    <p className="text-lg font-semibold text-black">
+                      {profile.Village || "—"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Row 4 */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      Father's Name
+                    </p>
+                    <p className="text-lg font-semibold text-black">
+                      {profile.Father_Name || "—"}
+                    </p>
+                  </div>
+                  <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                    <p className="text-sm text-gray-600 font-medium mb-1">
+                      Mother's Name
+                    </p>
+                    <p className="text-lg font-semibold text-black">
+                      {profile.Mother_Name || "—"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Aadhaar */}
+                <div className="bg-gradient-to-r from-blue-100 to-green-100 p-4 rounded-lg border-2 border-blue-200">
+                  <p className="text-sm text-gray-600 font-medium mb-1">
+                    Aadhaar Number
+                  </p>
+                  <p className="text-xl font-bold text-black flex items-center gap-2">
+                    <FileText className="w-5 h-5" />
+                    {profile.Aadhar
+                      ? `${profile.Aadhar.slice(0, 4)}XXXX${profile.Aadhar.slice(-4)}`
+                      : "—"}
+                  </p>
+                </div>
               </div>
-            )}
+            </div>
           </div>
 
           {/* Right Column - Verification Card */}
           <div>
             <div className="bg-white rounded-2xl shadow-lg p-6 sticky top-8">
-              {/* Verification Status */}
               <div className="mb-6">
                 <div className="text-center">
-                  {user?.aadhar_verified ? (
+                  {profile.aadhar_verified ? (
                     <div className="space-y-3">
                       <div className="flex justify-center mb-3">
                         <div className="p-4 bg-green-100 rounded-full">
@@ -342,8 +362,7 @@ const AadharVerificationPage = () => {
                 </div>
               </div>
 
-              {/* Verification Section */}
-              {!user?.aadhar_verified ? (
+              {!profile.aadhar_verified ? (
                 <div className="space-y-4 border-t border-gray-200 pt-6">
                   {!otpSent ? (
                     <Button
@@ -373,7 +392,9 @@ const AadharVerificationPage = () => {
                         <Input
                           placeholder="Enter 6-digit OTP"
                           value={otp}
-                          onChange={(e) => setOtp(e.target.value)}
+                          onChange={(e) =>
+                            setOtp(e.target.value.replace(/\D/g, ""))
+                          }
                           maxLength={6}
                           size="large"
                           className="text-center tracking-widest text-lg font-bold"
@@ -400,7 +421,8 @@ const AadharVerificationPage = () => {
                         Didn't receive OTP?{" "}
                         <button
                           onClick={handleSendOtp}
-                          className="text-blue-600 hover:text-blue-700 font-semibold"
+                          disabled={verifying}
+                          className="text-blue-600 hover:text-blue-700 font-semibold disabled:opacity-50"
                         >
                           Resend
                         </button>
@@ -408,7 +430,6 @@ const AadharVerificationPage = () => {
                     </>
                   )}
 
-                  {/* Info Box */}
                   <div className="bg-green-50 border border-green-200 rounded-lg p-4 mt-6">
                     <h4 className="font-semibold text-green-900 mb-2 text-sm">
                       Why verify?
@@ -416,7 +437,7 @@ const AadharVerificationPage = () => {
                     <ul className="text-xs text-green-800 space-y-1">
                       <li>✓ Enhanced account security</li>
                       <li>✓ Comply with election guidelines</li>
-                      <li>✓ Access all features</li>
+                      <li>✓ Access all platform features</li>
                     </ul>
                   </div>
                 </div>

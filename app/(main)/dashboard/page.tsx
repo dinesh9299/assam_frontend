@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { message, Spin, Table } from "antd";
+import { message, Spin, Table, Skeleton } from "antd";
 import { PageLayout } from "@/components/layout/page-layout";
 import { ModernCard } from "@/components/ui/modern-card";
 import { StatCard } from "@/components/ui/stat-card";
@@ -17,7 +18,9 @@ import bpi from "@/lib/api";
 // import bpi from "@/lib/bpi";
 
 export default function BiharElectionDashboard() {
-  const [loading, setLoading] = useState(true);
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [loadingDistrict, setLoadingDistrict] = useState(true);
+  const [loadingAssembly, setLoadingAssembly] = useState(true);
   const [stats, setStats] = useState({
     totalDistricts: 0,
     totalAssemblies: 0,
@@ -31,42 +34,39 @@ export default function BiharElectionDashboard() {
   });
   const [districtSummary, setDistrictSummary] = useState<any[]>([]);
   const [assemblySummary, setAssemblySummary] = useState<any[]>([]);
+  const router = useRouter();
 
   useEffect(() => {
     const fetchAll = async () => {
       try {
-        setLoading(true);
-
         // ✅ 1️⃣ Fetch overall superadmin summary (fast cached)
+        setLoadingStats(true);
         const superRes = await bpi.get("/dashboard/superadmin");
         setStats(superRes.data?.data || {});
+        setLoadingStats(false);
 
         // ✅ 2️⃣ Fetch district-level summaries (from new batch endpoint)
+        setLoadingDistrict(true);
         const distRes = await bpi.get("/dashboard/districts");
         setDistrictSummary(distRes.data?.data || []);
+        setLoadingDistrict(false);
 
         // ✅ 3️⃣ Fetch assembly-level summaries (from new batch endpoint)
+        setLoadingAssembly(true);
         const asmRes = await bpi.get("/dashboard/assemblies");
         setAssemblySummary(asmRes.data?.data || []);
+        setLoadingAssembly(false);
       } catch (err) {
         console.error("❌ Error loading dashboard:", err);
         message.error("Failed to load dashboard data");
-      } finally {
-        setLoading(false);
+        setLoadingStats(false);
+        setLoadingDistrict(false);
+        setLoadingAssembly(false);
       }
     };
 
     fetchAll();
   }, []);
-
-  if (loading)
-    return (
-      <PageLayout>
-        <div className="flex justify-center bg-white items-center h-screen">
-          <Spin size="large" />
-        </div>
-      </PageLayout>
-    );
 
   return (
     <PageLayout>
@@ -119,48 +119,62 @@ export default function BiharElectionDashboard() {
 
         {/* Stats Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-10">
-          <StatCard
-            title="Districts"
-            value={stats.totalDistricts}
-            subtitle="Included in this project"
-            icon={<MapPin className="w-6 h-6" />}
-            color="blue"
-          />
-          <StatCard
-            title="Assemblies"
-            value={stats.totalAssemblies}
-            subtitle="Total covered assemblies"
-            icon={<Box className="w-6 h-6" />}
-            color="orange"
-          />
-          <StatCard
-            title="Locations"
-            value={stats.totalLocations}
-            subtitle="Polling/Booth locations"
-            icon={<MapPin className="w-6 h-6" />}
-            color="green"
-          />
-          <StatCard
-            title="Raised Surveys"
-            value={stats.totalSurveys}
-            subtitle="Submitted field surveys"
-            icon={<FileText className="w-6 h-6" />}
-            color="purple"
-          />
-          <StatCard
-            title="Raised BOQs"
-            value={stats.totalBoqs}
-            subtitle="Total generated BOQs"
-            icon={<ClipboardList className="w-6 h-6" />}
-            color="amber"
-          />
-          <StatCard
-            title="Status"
-            value="Active"
-            subtitle="Currently operational"
-            icon={<CheckCircle className="w-6 h-6" />}
-            color="green"
-          />
+          {loadingStats ? (
+            <>
+              {[...Array(6)].map((_, i) => (
+                <div key={i} className="bg-white rounded-lg p-6 shadow-sm">
+                  <Skeleton active paragraph={{ rows: 2 }} />
+                </div>
+              ))}
+            </>
+          ) : (
+            <>
+              <StatCard
+                title="Districts"
+                value={stats.totalDistricts}
+                subtitle="Included in this project"
+                icon={<MapPin className="w-6 h-6" />}
+                color="blue"
+                onClick={() => router.push("/districts")}
+              />
+              <StatCard
+                title="Assemblies"
+                value={stats.totalAssemblies}
+                subtitle="Total covered assemblies"
+                icon={<Box className="w-6 h-6" />}
+                color="orange"
+                onClick={() => router.push("/assemblies")}
+              />
+              <StatCard
+                title="Booths"
+                value={stats.totalLocations}
+                subtitle="Polling/Booth locations"
+                icon={<MapPin className="w-6 h-6" />}
+                color="green"
+              />
+              <StatCard
+                title="Raised Surveys"
+                value={stats.totalSurveys}
+                subtitle="Submitted field surveys"
+                icon={<FileText className="w-6 h-6" />}
+                color="purple"
+              />
+              <StatCard
+                title="Raised BOQs"
+                value={stats.totalBoqs}
+                subtitle="Total generated BOQs"
+                icon={<ClipboardList className="w-6 h-6" />}
+                color="amber"
+              />
+              <StatCard
+                title="Status"
+                value="Active"
+                subtitle="Currently operational"
+                icon={<CheckCircle className="w-6 h-6" />}
+                color="green"
+              />
+            </>
+          )}
         </div>
 
         {/* 📍 District Summary Table */}
@@ -168,27 +182,36 @@ export default function BiharElectionDashboard() {
           <h2 className="text-lg font-semibold mb-4 text-gray-700">
             District Summary
           </h2>
-          <Table
-            dataSource={districtSummary}
-            pagination={false}
-            rowKey="id"
-            columns={[
-              { title: "District", dataIndex: "name" },
-              { title: "Assemblies", dataIndex: "assemblies" },
-              { title: "Total Locations", dataIndex: "totalLocations" },
-              { title: "Raised Surveys", dataIndex: "raisedSurveys" },
-              { title: "Raised BOQs", dataIndex: "raisedBoqs" },
-              {
-                title: "IN Cameras (Installed / Total)",
-                render: (r) => `${r.installedInCameras} / ${r.totalInCameras}`,
-              },
-              {
-                title: "OUT Cameras (Installed / Total)",
-                render: (r) =>
-                  `${r.installedOutCameras} / ${r.totalOutCameras}`,
-              },
-            ]}
-          />
+          {loadingDistrict ? (
+            <div className="space-y-2">
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} active paragraph={{ rows: 1 }} />
+              ))}
+            </div>
+          ) : (
+            <Table
+              dataSource={districtSummary}
+              pagination={false}
+              rowKey="id"
+              columns={[
+                { title: "District", dataIndex: "name" },
+                { title: "Assemblies", dataIndex: "assemblies" },
+                { title: "Total Locations", dataIndex: "totalLocations" },
+                { title: "Raised Surveys", dataIndex: "raisedSurveys" },
+                { title: "Raised BOQs", dataIndex: "raisedBoqs" },
+                {
+                  title: "IN Cameras (Installed / Total)",
+                  render: (r) =>
+                    `${r.installedInCameras} / ${r.totalInCameras}`,
+                },
+                {
+                  title: "OUT Cameras (Installed / Total)",
+                  render: (r) =>
+                    `${r.installedOutCameras} / ${r.totalOutCameras}`,
+                },
+              ]}
+            />
+          )}
         </ModernCard>
 
         {/* 🏛 Assembly Summary Table */}
@@ -196,28 +219,37 @@ export default function BiharElectionDashboard() {
           <h2 className="text-lg font-semibold mb-4 text-gray-700">
             Assembly Summary
           </h2>
-          <Table
-            dataSource={assemblySummary}
-            pagination={false}
-            rowKey="id"
-            columns={[
-              { title: "Assembly Name", dataIndex: "assemblyName" },
-              { title: "Assembly No", dataIndex: "assemblyNo" },
-              { title: "District", dataIndex: "district" },
-              { title: "Total Locations", dataIndex: "totalLocations" },
-              { title: "Raised Surveys", dataIndex: "raisedSurveys" },
-              { title: "Raised BOQs", dataIndex: "raisedBoqs" },
-              {
-                title: "IN Cameras (Installed / Total)",
-                render: (r) => `${r.installedInCameras} / ${r.totalInCameras}`,
-              },
-              {
-                title: "OUT Cameras (Installed / Total)",
-                render: (r) =>
-                  `${r.installedOutCameras} / ${r.totalOutCameras}`,
-              },
-            ]}
-          />
+          {loadingAssembly ? (
+            <div className="space-y-2">
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} active paragraph={{ rows: 1 }} />
+              ))}
+            </div>
+          ) : (
+            <Table
+              dataSource={assemblySummary}
+              pagination={false}
+              rowKey="id"
+              columns={[
+                { title: "Assembly Name", dataIndex: "assemblyName" },
+                { title: "Assembly No", dataIndex: "assemblyNo" },
+                { title: "District", dataIndex: "district" },
+                { title: "Total Locations", dataIndex: "totalLocations" },
+                { title: "Raised Surveys", dataIndex: "raisedSurveys" },
+                { title: "Raised BOQs", dataIndex: "raisedBoqs" },
+                {
+                  title: "IN Cameras (Installed / Total)",
+                  render: (r) =>
+                    `${r.installedInCameras} / ${r.totalInCameras}`,
+                },
+                {
+                  title: "OUT Cameras (Installed / Total)",
+                  render: (r) =>
+                    `${r.installedOutCameras} / ${r.totalOutCameras}`,
+                },
+              ]}
+            />
+          )}
         </ModernCard>
       </main>
     </PageLayout>

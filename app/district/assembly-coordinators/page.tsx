@@ -1,7 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Input, Select, Spin, Table, Tag, Button, Modal, Space } from "antd";
+import {
+  Input,
+  Select,
+  Spin,
+  Table,
+  Tag,
+  Button,
+  Modal,
+  Space,
+  Skeleton,
+} from "antd";
 import { EyeOutlined, DeleteOutlined, EditOutlined } from "@ant-design/icons";
 import api from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -11,6 +21,7 @@ const { Option } = Select;
 export default function UsersPage() {
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRole, setSelectedRole] = useState("all");
   const [roles, setRoles] = useState<any[]>([]);
@@ -21,21 +32,23 @@ export default function UsersPage() {
   const [loggedInUserId, setLoggedInUserId] = useState<number | null>(null);
 
   useEffect(() => {
-    api.get("/users/me").then((res) => {
-      setLoggedInUserId(res.data.documentId);
-    });
-    fetchRoles();
+    const initializeData = async () => {
+      setLoadingInitial(true);
+      try {
+        const [meRes, rolesRes] = await Promise.all([
+          api.get("/users/me"),
+          api.get("/users-permissions/roles"),
+        ]);
+        setLoggedInUserId(meRes.data.documentId);
+        setRoles(rolesRes.data.roles || []);
+      } catch (err) {
+        console.error("Error initializing data:", err);
+      } finally {
+        setLoadingInitial(false);
+      }
+    };
+    initializeData();
   }, []);
-
-  // Fetch roles
-  const fetchRoles = async () => {
-    try {
-      const res = await api.get("/users-permissions/roles");
-      setRoles(res.data.roles || []);
-    } catch (err) {
-      console.error("Error fetching roles:", err);
-    }
-  };
 
   useEffect(() => {
     if (!loggedInUserId) return;
@@ -90,7 +103,7 @@ export default function UsersPage() {
 
     setLoading(true);
     try {
-      let url = `/app-users?populate[createdby]=true&pagination[page]=${page}&pagination[pageSize]=${pageSize}`;
+      let url = `/app-users?populate[createdby]=true&populate[Photo]=true&populate[verified_certificate]=true&pagination[page]=${page}&pagination[pageSize]=${pageSize}`;
 
       // ✅ FIXED FILTER
       url += `&filters[createdby][documentId][$eq]=${userId}`;
@@ -219,11 +232,64 @@ export default function UsersPage() {
 
   // View user details
   const handleViewUser = (record: any) => {
+    const baseurl = process.env.NEXT_PUBLIC_BACKEND_URL;
+
     Modal.info({
       title: "User Details",
-      width: 700,
+      width: 900,
       content: (
-        <div className="space-y-4">
+        <div className="space-y-6">
+          {/* Profile Photo */}
+          {record.Photo && record.Photo.length > 0 && (
+            <div>
+              <p className="text-gray-600 text-sm font-semibold mb-2">
+                Profile Photo
+              </p>
+              <div className="flex gap-3 flex-wrap">
+                {record.Photo.map((photo: any, idx: number) => (
+                  <div
+                    key={idx}
+                    className="border rounded-lg overflow-hidden shadow-sm"
+                  >
+                    <img
+                      src={`${baseurl}${photo.url}`}
+                      alt={`Profile ${idx + 1}`}
+                      className="w-32 h-32 object-cover"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Verified Certificate */}
+          {record.verified_certificate &&
+            record.verified_certificate.length > 0 && (
+              <div>
+                <p className="text-gray-600 text-sm font-semibold mb-2">
+                  Verified Certificate
+                </p>
+                <div className="flex gap-3 flex-wrap">
+                  {record.verified_certificate.map((cert: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="border rounded-lg overflow-hidden shadow-sm bg-blue-50"
+                    >
+                      <img
+                        src={`${baseurl}${cert.url}`}
+                        alt={`Certificate ${idx + 1}`}
+                        className="w-40 h-auto object-cover"
+                      />
+                      <p className="text-xs text-gray-600 p-2 text-center">
+                        {cert.name}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+          {/* User Details Grid */}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-gray-600 text-sm">Email</p>
@@ -320,10 +386,28 @@ export default function UsersPage() {
         </div>
 
         {/* Table */}
-        {loading ? (
-          <div className="flex justify-center items-center h-96">
-            <Spin size="large" />
+        {loadingInitial ? (
+          <div className="space-y-4">
+            <Skeleton active paragraph={{ rows: 5 }} />
           </div>
+        ) : loading ? (
+          <Table
+            columns={columns}
+            dataSource={users}
+            rowKey={(record) => record.id}
+            pagination={{
+              current: pagination.current,
+              pageSize: pagination.pageSize,
+              total: total,
+              showSizeChanger: true,
+              showQuickJumper: true,
+              showTotal: (total) => `Total ${total} users`,
+            }}
+            onChange={handleTableChange}
+            scroll={{ x: 1200 }}
+            className="shadow-sm rounded"
+            loading={true}
+          />
         ) : (
           <Table
             columns={columns}

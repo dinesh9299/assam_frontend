@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import axios from "axios";
-import bpi from "@/lib/bpi";
 import {
   User,
   Mail,
@@ -20,8 +19,10 @@ const Page = () => {
   const [user, setUser] = useState<any>(null);
   const [error, setError] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"personal" | "documents">(
-    "personal"
+    "personal",
   );
+
+  const API_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
 
   useEffect(() => {
     const fetchUser = async () => {
@@ -32,14 +33,41 @@ const Page = () => {
           return;
         }
 
-        const res = await bpi.get("/app-user/me?populate=*", {
+        // Step 1: Get auth user
+        const authRes = await axios.get(`${API_URL}/api/users/me`, {
           headers: {
             Authorization: `Bearer ${token}`,
           },
         });
+        const authUser = authRes.data;
+        if (!authUser?.documentId) {
+          throw new Error("Auth user missing");
+        }
 
-        console.log("✅ User data:", res.data.user);
-        setUser(res.data.user);
+        // Step 2: Get full user with profile populated
+        const profileRes = await axios.get(
+          `${API_URL}/api/users/${authUser.id}?populate=profile`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
+        );
+        const profile = profileRes.data.profile;
+        if (!profile) {
+          throw new Error("Profile not found");
+        }
+
+        const fullUser = {
+          ...authUser,
+          profile: {
+            ...profile,
+            // Add role name from auth user for display
+            role: authUser.role?.name || "Coordinator",
+          },
+        };
+
+        setUser(fullUser);
       } catch (err: any) {
         console.error("❌ Error fetching user:", err);
         setError("Failed to fetch user. Token might be invalid or expired.");
@@ -63,7 +91,7 @@ const Page = () => {
     );
   }
 
-  if (!user) {
+  if (!user?.profile) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-blue-50 to-green-50 flex items-center justify-center">
         <div className="text-center">
@@ -75,6 +103,9 @@ const Page = () => {
       </div>
     );
   }
+
+  // Safely access profile
+  const profile = user.profile;
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString("en-IN", {
@@ -94,7 +125,7 @@ const Page = () => {
   const infoCard = (
     icon: React.ReactNode,
     label: string,
-    value: string | null | undefined
+    value: string | null | undefined,
   ) => (
     <div className="flex items-start gap-3 p-3 bg-blue-50 rounded-lg border border-blue-100">
       <div className="text-blue-600 mt-1">{icon}</div>
@@ -117,12 +148,10 @@ const Page = () => {
             <div className="flex flex-col sm:flex-row gap-6 -mt-16 mb-6">
               {/* Profile Image */}
               <div className="relative flex-shrink-0">
-                {user.Photo && user.Photo.length > 0 ? (
+                {profile.Photo && profile.Photo.length > 0 ? (
                   <img
-                    src={`${process.env.NEXT_PUBLIC_BACKEND_URL || ""}${
-                      user.Photo[0].url
-                    }`}
-                    alt={user.Full_Name}
+                    src={`${API_URL}${profile.Photo[0].url}`}
+                    alt={profile.Full_Name}
                     className="w-32 h-32 rounded-2xl border-4 border-white shadow-lg object-cover"
                   />
                 ) : (
@@ -135,13 +164,13 @@ const Page = () => {
               {/* Header Info */}
               <div className="flex-1 flex flex-col justify-center gap-2">
                 <h1 className="text-3xl font-bold text-black">
-                  {user.Full_Name}
+                  {profile.Full_Name}
                 </h1>
                 <div className="flex items-center gap-2">
                   <Badge className="bg-green-100 text-green-800 border-0">
-                    {user.role}
+                    {profile.role}
                   </Badge>
-                  {user.aadhar_verified && (
+                  {profile.aadhar_verified && (
                     <Badge className="bg-blue-100 text-blue-800 border-0 flex items-center gap-1">
                       <Award className="w-3 h-3" />
                       Verified
@@ -157,18 +186,20 @@ const Page = () => {
               <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-center">
                 <p className="text-sm text-gray-600">District</p>
                 <p className="text-base font-bold text-black">
-                  {user.District}
+                  {profile.District}
                 </p>
               </div>
               <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-center">
                 <p className="text-sm text-gray-600">Assembly</p>
                 <p className="text-base font-bold text-black">
-                  {user.Assembly}
+                  {profile.Assembly}
                 </p>
               </div>
               <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-center">
                 <p className="text-sm text-gray-600">State</p>
-                <p className="text-base font-bold text-black">{user.State}</p>
+                <p className="text-base font-bold text-black">
+                  {profile.State}
+                </p>
               </div>
               <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-center">
                 <p className="text-sm text-gray-600">Member ID</p>
@@ -199,7 +230,7 @@ const Page = () => {
             }`}
           >
             <FileText className="w-5 h-5" />
-            Documents ({user.verified_certificate?.length || 0})
+            Documents ({profile.verified_certificate?.length || 0})
           </button>
         </div>
 
@@ -217,7 +248,7 @@ const Page = () => {
                 {infoCard(
                   <Phone className="w-5 h-5" />,
                   "Phone Number",
-                  user.Phone_Number
+                  profile.Phone_Number,
                 )}
               </div>
             </div>
@@ -232,10 +263,10 @@ const Page = () => {
                 {infoCard(
                   <MapPin className="w-5 h-5" />,
                   "Address",
-                  user.address
+                  profile.address,
                 )}
-                {infoCard(null, "Village", user.Village)}
-                {infoCard(null, "Pincode", user.Pincode)}
+                {infoCard(null, "Village", profile.Village)}
+                {infoCard(null, "Pincode", profile.Pincode)}
               </div>
             </div>
 
@@ -249,10 +280,10 @@ const Page = () => {
                 {infoCard(
                   <Badge className="w-5 h-5" />,
                   "Aadhar Number",
-                  user.Aadhar
+                  profile.Aadhar,
                 )}
-                {infoCard(null, "Father's Name", user.Father_Name)}
-                {infoCard(null, "Mother's Name", user.Mother_Name)}
+                {infoCard(null, "Father's Name", profile.Father_Name)}
+                {infoCard(null, "Mother's Name", profile.Mother_Name)}
               </div>
             </div>
 
@@ -266,14 +297,14 @@ const Page = () => {
                 {infoCard(
                   <MapPin className="w-5 h-5" />,
                   "District",
-                  user.District
+                  profile.District,
                 )}
-                {infoCard(null, "Assembly", user.Assembly)}
-                {infoCard(null, "Bank/UPI", user.Bank_or_UPI)}
+                {infoCard(null, "Assembly", profile.Assembly)}
+                {infoCard(null, "Bank/UPI", profile.Bank_or_UPI)}
                 {infoCard(
                   <Calendar className="w-5 h-5" />,
                   "Registered Date",
-                  formatDate(user.createdAt)
+                  formatDate(user.createdAt),
                 )}
               </div>
             </div>
@@ -288,10 +319,10 @@ const Page = () => {
               Verified Certificates
             </h2>
 
-            {user.verified_certificate &&
-            user.verified_certificate.length > 0 ? (
+            {profile.verified_certificate &&
+            profile.verified_certificate.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {user.verified_certificate.map((doc: any, index: number) => (
+                {profile.verified_certificate.map((doc: any, index: number) => (
                   <div
                     key={doc.id}
                     className="border-2 border-blue-200 rounded-xl p-4 hover:shadow-lg transition-all hover:border-blue-400 group"
@@ -318,12 +349,7 @@ const Page = () => {
                       </p>
                       <button
                         onClick={() =>
-                          downloadFile(
-                            `${process.env.NEXT_PUBLIC_BACKEND_URL || ""}${
-                              doc.url
-                            }`,
-                            doc.name
-                          )
+                          downloadFile(`${API_URL}${doc.url}`, doc.name)
                         }
                         className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors group-hover:shadow-lg text-sm font-medium"
                       >

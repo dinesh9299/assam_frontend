@@ -118,7 +118,7 @@ api.interceptors.response.use(
     }
 
     return Promise.reject(new Error(errorMessage));
-  }
+  },
 );
 
 export default api;

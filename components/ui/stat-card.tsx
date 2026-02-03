@@ -105,6 +105,7 @@ interface StatCardProps {
   icon?: React.ReactNode;
   color?: "amber" | "blue" | "green" | "purple" | "red" | "orange";
   className?: string;
+  onClick?: React.MouseEventHandler<HTMLDivElement>;
 }
 
 export function StatCard({
@@ -115,6 +116,7 @@ export function StatCard({
   icon,
   color = "amber",
   className,
+  onClick,
 }: StatCardProps) {
   const colorClasses: Record<string, any> = {
     amber: {
@@ -153,7 +155,7 @@ export function StatCard({
   const colors = colorClasses[color] || colorClasses["amber"];
 
   return (
-    <ModernCard className={className} padding="lg">
+    <ModernCard className={className} padding="lg" onClick={onClick}>
       <div className="flex items-start justify-between">
         <div className="flex-1">
           <p className="text-sm font-medium text-gray-600 mb-1">{title}</p>

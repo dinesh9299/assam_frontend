@@ -4,13 +4,25 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { Table, Tag, message, Spin, Button } from "antd";
 import { useRouter } from "next/navigation";
-import bpi from "@/lib/bpi";
+import api from "@/lib/api";
 
 export default function BoothLocationsPage() {
   const [user, setUser] = useState<any>(null);
   const [locations, setLocations] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const router = useRouter();
+
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
+  const ADMIN_TOKEN = process.env.NEXT_PUBLIC_AUTH_TOKEN || "";
+
+  // Helper function for authenticated API calls
+  const apiGet = async (url: string) => {
+    return await axios.get(`${API_URL}/api${url}`, {
+      headers: {
+        Authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+    });
+  };
 
   // normalize possible shapes for coordinator object
   const getCoordinatorInfo = (bc: any) => {
@@ -24,10 +36,6 @@ export default function BoothLocationsPage() {
     };
   };
 
-  const url = process.env.NEXT_PUBLIC_API_URL || "";
-
-  const token1 = process.env.NEXT_PUBLIC_AUTH_TOKEN || "";
-
   const fetchMyLocations = async () => {
     try {
       setLoading(true);
@@ -37,50 +45,61 @@ export default function BoothLocationsPage() {
         return;
       }
 
-      // 1) get logged-in user (to read documentId)
-      const meRes = await axios.get(`${url}/app-user/me?populate=*`, {
+      // 1) Get logged-in user (users-permissions user)
+      const authRes = await axios.get(`${API_URL}/users/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const currentUser = meRes.data.user;
-      if (!currentUser?.documentId) {
-        message.error("Unable to read current user documentId.");
-        setUser(currentUser);
+      const authUser = authRes.data;
+      if (!authUser?.documentId) {
+        throw new Error("Auth user missing");
+      }
+
+      // 2) Get full user with profile populated
+      const profileRes = await axios.get(
+        `${API_URL}/users/${authUser.id}?populate=profile`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+      const profile = profileRes.data.profile;
+      if (!profile) {
+        message.error("Profile not found.");
         return;
       }
+
+      const currentUser = { ...authUser, profile };
       setUser(currentUser);
 
-      const docId = currentUser.documentId;
-
-      // 2) fetch locations where booth_coordinator.documentId == current user's documentId
-      // populate the coordinator relation so we can show details
-      const locRes = await bpi.get(
-        `/locations?filters[booth_coordinator][documentId][$eq]=${docId}&populate=*&pagination[pageSize]=1000`,
-        { headers: { Authorization: `Bearer ${token1}` } }
+      // 3) Fetch locations where booth_coordinator.documentId == profile.documentId
+      // The booth_coordinator field points to the app-user (profile), not the auth user
+      const locRes = await api.get(
+        `/locations?filters[booth_coordinator][documentId][$eq]=${authUser.documentId}&populate=*&pagination[pageSize]=1000`,
       );
 
-      // Strapi might return { data: [ { id, attributes: {...} } ] } or flattened objects.
-      const raw = locRes.data.data ?? locRes.data ?? [];
+      const raw = locRes.data.data ?? [];
       const normalized = raw.map((r: any) => {
-        // if shape is { id, attributes: {...} }
         const attrs = r.attributes ?? r;
         return {
           id: r.id ?? attrs.id,
           documentId: attrs.documentId ?? r.documentId,
-          PS_Name: attrs.PS_Name ?? attrs.PS_Name ?? "",
+          PS_Name: attrs.PS_Name ?? "",
           PS_No: attrs.PS_No ?? "",
           PS_Location: attrs.PS_Location ?? "",
           Latitude: attrs.Latitude ?? null,
           Longitude: attrs.Longitude ?? null,
-          booth_coordinator:
-            attrs.booth_coordinator ?? attrs.booth_coordinator ?? null,
+          booth_coordinator: attrs.booth_coordinator ?? null,
           raw: r,
         };
       });
 
       setLocations(normalized);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error fetching booth locations:", err);
-      message.error("Failed to fetch assigned locations.");
+      const errorMsg =
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        "Failed to fetch assigned locations.";
+      message.error(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -98,27 +117,27 @@ export default function BoothLocationsPage() {
     },
     { title: "PS No", dataIndex: "PS_No", key: "PS_No" },
     { title: "Location", dataIndex: "PS_Location", key: "PS_Location" },
-    {
-      title: "Coordinator",
-      key: "coordinator",
-      render: (row: any) => {
-        const info = getCoordinatorInfo(row.booth_coordinator);
-        if (!info) {
-          return <Tag color="red">Unassigned</Tag>;
-        }
-        return (
-          <div>
-            <div>
-              <b>{info.name}</b>
-            </div>
-            <div style={{ fontSize: 12, color: "#444" }}>
-              <div>{info.email}</div>
-              <div>{info.phone}</div>
-            </div>
-          </div>
-        );
-      },
-    },
+    // {
+    //   title: "Coordinator",
+    //   key: "coordinator",
+    //   render: (row: any) => {
+    //     const info = getCoordinatorInfo(row.booth_coordinator);
+    //     if (!info) {
+    //       return <Tag color="red">Unassigned</Tag>;
+    //     }
+    //     return (
+    //       <div>
+    //         <div>
+    //           <b>{info.name}</b>
+    //         </div>
+    //         <div style={{ fontSize: 12, color: "#444" }}>
+    //           <div>{info.email}</div>
+    //           <div>{info.phone}</div>
+    //         </div>
+    //       </div>
+    //     );
+    //   },
+    // },
     {
       title: "Action",
       key: "action",

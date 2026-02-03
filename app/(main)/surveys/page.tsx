@@ -1,320 +1,406 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import {
-  Table,
-  Button,
-  Input,
-  message,
-  Spin,
-  Modal,
-  Descriptions,
-  Tag,
-  Image,
-} from "antd";
-import {
-  PlusOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import api from "@/lib/api";
+import { motion } from "framer-motion";
+import {
+  Search,
+  Plus,
+  Table as TableIcon,
+  Grid,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/hooks/use-toast";
+import api from "@/lib/api"; // Your Axios instance pointing to http://172.30.0.200:1337
+import { Select } from "antd";
 
-const { Search } = Input;
+interface Survey {
+  id: number;
+  documentId: string;
+  survey_date: string;
+  Power_Available: boolean;
+  Network_Available: boolean;
+  site_condition: string;
+  survey_photo: any[];
+
+  booth: {
+    PS_Name: string;
+    PS_No: string;
+    assembly?: {
+      Assembly_Name: string;
+      district?: {
+        district_name: string;
+        documentId: string;
+      };
+      documentId: string;
+    };
+  };
+}
 
 export default function SurveysPage() {
   const router = useRouter();
+  const { toast } = useToast();
 
-  const [surveys, setSurveys] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [searchText, setSearchText] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [total, setTotal] = useState(0);
-  const [refreshKey, setRefreshKey] = useState(0);
+  const [surveys, setSurveys] = useState<Survey[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [viewMode, setViewMode] = useState<"table" | "card">("table");
+  const [selectedDistrict, setSelectedDistrict] = useState<
+    string | undefined
+  >();
+  const [selectedAssembly, setSelectedAssembly] = useState<
+    string | undefined
+  >();
 
-  // For modal
-  const [selectedSurvey, setSelectedSurvey] = useState<any | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
+  const pageSize = 10; // Match your backend default or adjust
 
-  // 🔹 Fetch surveys
-  const fetchSurveys = async (search = "") => {
+  const fetchSurveys = async (
+    page = 1,
+    districtId?: string,
+    assemblyId?: string,
+  ) => {
     setLoading(true);
+
     try {
-      const filterQuery = search
-        ? `&filters[$or][0][survey_name][$containsi]=${encodeURIComponent(
-            search
-          )}&filters[$or][1][survey_purpose][$containsi]=${encodeURIComponent(
-            search
-          )}`
-        : "";
+      const params: any = {
+        "pagination[page]": page,
+        "pagination[pageSize]": pageSize,
 
-      const res = await api.get(
-        `/survey1s?populate=*&pagination[page]=${page}&pagination[pageSize]=${pageSize}${filterQuery}`
-      );
+        "populate[booth]": true,
+        "populate[booth][populate][assembly]": true,
+        "populate[booth][populate][assembly][populate][district]": true,
+      };
 
-      const data = res.data?.data || [];
-      setSurveys(data);
-      setTotal(res.data?.meta?.pagination?.total || 0);
+      // 🔍 District filter
+      if (districtId) {
+        params["filters[booth][assembly][district][documentId][$eq]"] =
+          districtId;
+      }
+
+      // 🔍 Assembly filter
+      if (assemblyId) {
+        params["filters[booth][assembly][documentId][$eq]"] = assemblyId;
+      }
+
+      const res = await api.get("/surveys", { params });
+
+      setSurveys(res.data.data || []);
+
+      const meta = res.data.meta.pagination;
+      setTotalPages(meta.pageCount);
+      setTotalItems(meta.total);
+      setCurrentPage(meta.page);
     } catch (err) {
-      console.error("❌ Failed to load surveys:", err);
-      message.error("Failed to load surveys. Please try again.");
+      console.error("Failed to fetch surveys", err);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Could not load surveys.",
+      });
     } finally {
       setLoading(false);
     }
   };
 
+  const [districts, setDistricts] = useState<any[]>([]);
+
   useEffect(() => {
-    fetchSurveys(searchText);
-  }, [page, pageSize, refreshKey]);
+    api
+      .get("/districts?fields[0]=district_name&fields[1]=documentId")
+      .then((res) => setDistricts(res.data.data));
+  }, []);
 
-  const handleSearch = (value: string) => {
-    setSearchText(value);
-    setPage(1);
-    fetchSurveys(value);
+  const [assemblies, setAssemblies] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!selectedDistrict) return;
+
+    api
+      .get("/assemblies", {
+        params: {
+          "filters[district][documentId][$eq]": selectedDistrict,
+          "fields[0]": "Assembly_Name",
+          "fields[1]": "documentId",
+        },
+      })
+      .then((res) => setAssemblies(res.data.data));
+  }, [selectedDistrict]);
+
+  useEffect(() => {
+    fetchSurveys(1);
+  }, []);
+
+  const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setSearchTerm(e.target.value);
   };
 
-  const handleReload = () => setRefreshKey((prev) => prev + 1);
+  const filteredSurveys = surveys.filter((survey) => {
+    const term = searchTerm.toLowerCase();
+    return (
+      survey.booth.PS_Name.toLowerCase().includes(term) ||
+      survey.booth.PS_No.toLowerCase().includes(term)
+    );
+  });
 
-  // 📊 Table columns
-  const columns = [
-    {
-      title: "Survey Name",
-      dataIndex: "survey_name",
-      key: "survey_name",
-      render: (text: string) => (
-        <span className="font-medium text-gray-800">{text || "—"}</span>
-      ),
-    },
-    {
-      title: "Type",
-      dataIndex: "survey_type",
-      key: "survey_type",
-      render: (type: string) => (
-        <Tag color={type === "Project" ? "blue" : "green"}>{type || "—"}</Tag>
-      ),
-    },
-    {
-      title: "Related To",
-      key: "related",
-      render: (record: any) =>
-        record.survey_type === "Project" ? (
-          <div>
-            <p>{record.project?.project_name || "—"}</p>
-            <p className="text-xs text-gray-500">
-              {record.site_1?.name || "—"}
-            </p>
-          </div>
-        ) : (
-          <p>
-            {record.customer?.customer_name || record.customer?.name || "—"}
-          </p>
-        ),
-    },
-    {
-      title: "Purpose",
-      dataIndex: "survey_purpose",
-      key: "survey_purpose",
-    },
-    {
-      title: "Work Status",
-      dataIndex: "work_status",
-      key: "work_status",
-      render: (text: string) => {
-        const color =
-          text === "Completed"
-            ? "green"
-            : text === "In Progress"
-            ? "blue"
-            : "orange";
-        return <Tag color={color}>{text || "—"}</Tag>;
-      },
-    },
-    {
-      title: "Created At",
-      dataIndex: "createdAt",
-      key: "createdAt",
-      render: (date: string) =>
-        date
-          ? new Date(date).toLocaleDateString("en-IN", {
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-            })
-          : "—",
-    },
-  ];
-
-  // 📋 Handle row click
-  const handleRowClick = (record: any) => {
-    setSelectedSurvey(record);
-    setModalOpen(true);
+  const goToPage = (page: number) => {
+    fetchSurveys(page, selectedDistrict, selectedAssembly);
   };
 
-  return (
-    <main className="p-8 bg-gray-50 min-h-screen">
-      {/* Header */}
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-semibold text-gray-800">📋 Surveys</h1>
-        <div className="flex gap-2">
-          <Button
-            type="primary"
-            className="bg-blue-600"
-            icon={<PlusOutlined />}
-            onClick={() => router.push("/surveys/new")}
-          >
-            Add Survey
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={handleReload} />
-        </div>
+  const renderTable = () => (
+    <div className="rounded-lg border border-gray-200 overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead className="bg-gradient-to-b from-blue-50 to-blue-50">
+            <tr>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                Booth
+              </th>
+              <th className="px-4 py-3">Assembly</th>
+              <th className="px-4 py-3">District</th>
+
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                Date
+              </th>
+
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                Condition
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200 bg-white">
+            {filteredSurveys.map((survey) => (
+              <tr
+                key={survey.id}
+                className="hover:bg-gray-50 cursor-pointer"
+                onClick={() => router.push(`/surveys/${survey.documentId}`)}
+              >
+                <td className="px-4 py-3">
+                  <div className="font-medium text-gray-900">
+                    {survey.booth.PS_Name}
+                  </div>
+                  <div className="text-sm text-gray-500">
+                    PS No: {survey.booth.PS_No}
+                  </div>
+                </td>
+                <td className="px-4 py-3 text-sm">
+                  {survey.booth?.assembly?.Assembly_Name || "—"}
+                </td>
+
+                <td className="px-4 py-3 text-sm">
+                  {survey.booth?.assembly?.district?.district_name || "—"}
+                </td>
+
+                <td className="px-4 py-3 text-sm text-gray-700">
+                  {new Date(survey.survey_date).toLocaleDateString()}
+                </td>
+
+                <td className="px-4 py-3 text-sm text-gray-700">
+                  {survey.site_condition}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
-      {/* Search */}
-      <div className="mb-4 flex justify-between items-center">
-        <Search
-          placeholder="Search by survey name or purpose..."
-          allowClear
-          enterButton={<SearchOutlined />}
-          onSearch={handleSearch}
-          style={{ width: 350 }}
-        />
-      </div>
-
-      {/* Table */}
-      {loading ? (
-        <div className="flex justify-center items-center h-[60vh]">
-          <Spin size="large" />
-        </div>
-      ) : (
-        <Table
-          dataSource={surveys}
-          columns={columns}
-          rowKey={(record) => record.id || record.documentId}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            onChange: (p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            },
-            showTotal: (t) => `Total ${t} surveys`,
-          }}
-          bordered
-          onRow={(record) => ({
-            onClick: () => handleRowClick(record),
-          })}
-          className="cursor-pointer"
-        />
+      {filteredSurveys.length === 0 && !loading && (
+        <div className="text-center py-8 text-gray-500">No surveys found.</div>
       )}
+    </div>
+  );
 
-      {/* 🧾 Modal for Survey Details */}
-      <Modal
-        open={modalOpen}
-        onCancel={() => setModalOpen(false)}
-        footer={null}
-        width={800}
-        title={
-          <div className="flex justify-between items-center">
-            <h3 className="text-lg font-semibold text-gray-800">
-              📝 {selectedSurvey?.survey_name || "Survey Details"}
-            </h3>
-            <Tag color="blue">{selectedSurvey?.survey_type}</Tag>
-          </div>
-        }
-        centered
-      >
-        {selectedSurvey ? (
-          <div className="space-y-4">
-            <Descriptions
-              bordered
-              size="small"
-              column={2}
-              labelStyle={{ width: "30%", fontWeight: 600 }}
-            >
-              <Descriptions.Item label="Survey Name">
-                {selectedSurvey.survey_name || "—"}
-              </Descriptions.Item>
-              <Descriptions.Item label="Purpose">
-                {selectedSurvey.survey_purpose || "—"}
-              </Descriptions.Item>
+  const renderCards = () => (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {filteredSurveys.map((survey) => (
+        <Card
+          key={survey.id}
+          className="hover:shadow-md transition-shadow cursor-pointer"
+          onClick={() => router.push(`/surveys/${survey.documentId}`)}
+        >
+          <CardContent className="p-4">
+            <div className="font-semibold text-gray-900">
+              {survey.booth.PS_Name}
+            </div>
+            <div className="text-sm text-gray-600 mb-2">
+              PS No: {survey.booth.PS_No}
+            </div>
 
-              <Descriptions.Item label="Work Status">
-                <Tag
-                  color={
-                    selectedSurvey.work_status === "Completed"
-                      ? "green"
-                      : selectedSurvey.work_status === "In Progress"
-                      ? "blue"
-                      : "orange"
-                  }
-                >
-                  {selectedSurvey.work_status || "—"}
-                </Tag>
-              </Descriptions.Item>
+            <div className="text-sm text-gray-600 mb-2">
+              District: {survey.booth?.assembly?.district?.district_name || "—"}
+            </div>
+            <div className="text-sm text-gray-600 mb-2">
+              Assembly: {survey.booth?.assembly?.Assembly_Name || "—"}
+            </div>
 
-              <Descriptions.Item label="Created At">
-                {selectedSurvey.createdAt
-                  ? new Date(selectedSurvey.createdAt).toLocaleString("en-IN")
-                  : "—"}
-              </Descriptions.Item>
-
-              {selectedSurvey.survey_type === "Project" ? (
-                <>
-                  <Descriptions.Item label="Project Name">
-                    {selectedSurvey.project?.project_name || "—"}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Site Name">
-                    {selectedSurvey.site_1?.name || "—"}
-                  </Descriptions.Item>
-                </>
-              ) : (
-                <Descriptions.Item label="Customer">
-                  {selectedSurvey.customer?.customer_name ||
-                    selectedSurvey.customer?.name ||
-                    "—"}
-                </Descriptions.Item>
-              )}
-
-              <Descriptions.Item label="Notes" span={2}>
-                {selectedSurvey.additional_notes || "—"}
-              </Descriptions.Item>
-            </Descriptions>
-
-            {/* 📸 Uploaded Images */}
-            {selectedSurvey.photo_documentation?.length > 0 && (
-              <div className="mt-4">
-                <h4 className="font-medium mb-2 text-gray-700">
-                  📸 Photo Documentation
-                </h4>
-                <div className="flex flex-wrap gap-3">
-                  {selectedSurvey.photo_documentation.map(
-                    (img: any, i: number) => (
-                      <Image
-                        key={i}
-                        width={120}
-                        height={120}
-                        src={
-                          img.url?.startsWith("http")
-                            ? img.url
-                            : `http://183.82.117.36:1337${img.url}`
-                        }
-                        alt="Survey Image"
-                        className="rounded-md border object-cover"
-                      />
-                    )
-                  )}
-                </div>
+            <div className="text-sm text-gray-700">
+              <span className="font-medium">Date:</span>{" "}
+              {new Date(survey.survey_date).toLocaleDateString()}
+            </div>
+            <div className="text-sm text-gray-700 mt-1">
+              <span className="font-medium">Photos:</span>{" "}
+              {survey.survey_photo?.length || 0}
+            </div>
+            {survey.Remarks && (
+              <div className="text-xs text-gray-500 mt-2 line-clamp-2">
+                {survey.Remarks}
               </div>
             )}
+          </CardContent>
+        </Card>
+      ))}
+      {filteredSurveys.length === 0 && !loading && (
+        <div className="col-span-full text-center py-8 text-gray-500">
+          No surveys found.
+        </div>
+      )}
+    </div>
+  );
+
+  const renderPagination = () => (
+    <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 sm:px-6">
+      <div className="text-sm text-gray-700">
+        Showing{" "}
+        <span className="font-medium">{(currentPage - 1) * pageSize + 1}</span>{" "}
+        to{" "}
+        <span className="font-medium">
+          {Math.min(currentPage * pageSize, totalItems)}
+        </span>{" "}
+        of <span className="font-medium">{totalItems}</span> results
+      </div>
+      <div className="flex items-center space-x-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => goToPage(currentPage - 1)}
+          disabled={currentPage === 1}
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </Button>
+        <span className="text-sm text-gray-700 min-w-[40px] text-center">
+          {currentPage} / {totalPages}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => goToPage(currentPage + 1)}
+          disabled={currentPage === totalPages}
+        >
+          <ChevronRight className="w-4 h-4" />
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-6 p-4 sm:p-6 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Surveys</h1>
+          <p className="text-sm text-gray-600 mt-1">
+            Manage and review all site survey records
+          </p>
+        </div>
+        <Button
+          className="bg-blue-400 hover:bg-blue-400"
+          onClick={() => router.push("/surveys/new")}
+        >
+          <Plus className="w-4 h-4 mr-2" />
+          Add Survey
+        </Button>
+      </div>
+
+      {/* Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="relative flex-grow max-w-md">
+          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
+          <Input
+            placeholder="Search by booth name or PS number..."
+            value={searchTerm}
+            onChange={handleSearch}
+            className="pl-10"
+          />
+        </div>
+        <Select
+          placeholder="Filter by District"
+          value={selectedDistrict}
+          onChange={(val) => {
+            setSelectedDistrict(val);
+            setSelectedAssembly(undefined);
+            fetchSurveys(1, val);
+          }}
+        >
+          {districts.map((d) => (
+            <Select.Option key={d.documentId} value={d.documentId}>
+              {d.district_name}
+            </Select.Option>
+          ))}
+        </Select>
+
+        <Select
+          placeholder="Filter by Assembly"
+          value={selectedAssembly}
+          disabled={!selectedDistrict}
+          onChange={(val) => {
+            setSelectedAssembly(val);
+            fetchSurveys(1, selectedDistrict, val);
+          }}
+        >
+          {assemblies.map((a) => (
+            <Select.Option key={a.documentId} value={a.documentId}>
+              {a.Assembly_Name}
+            </Select.Option>
+          ))}
+        </Select>
+
+        <div className="flex items-center space-x-2">
+          <Button
+            variant={viewMode === "table" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setViewMode("table")}
+          >
+            <TableIcon className="w-4 h-4" />
+          </Button>
+          <Button
+            variant={viewMode === "card" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setViewMode("card")}
+          >
+            <Grid className="w-4 h-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Content */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        className="bg-white rounded-xl border border-gray-200 shadow-sm"
+      >
+        {loading ? (
+          <div className="p-6 space-y-4">
+            {[...Array(5)].map((_, i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
           </div>
+        ) : viewMode === "table" ? (
+          renderTable()
         ) : (
-          <div className="flex justify-center items-center h-[200px]">
-            <Spin size="large" />
-          </div>
+          renderCards()
         )}
-      </Modal>
-    </main>
+
+        {!loading && totalItems > 0 && renderPagination()}
+      </motion.div>
+    </div>
   );
 }

@@ -13,10 +13,12 @@ import {
   DatePicker,
   message,
   Image,
+  Skeleton,
 } from "antd";
 import { useToast } from "@/hooks/use-toast";
 import dayjs from "dayjs";
 import bpi from "@/lib/bpi";
+import api from "@/lib/api";
 
 export default function LocationDetailsPage() {
   const { id } = useParams();
@@ -25,7 +27,9 @@ export default function LocationDetailsPage() {
 
   const [location, setLocation] = useState<any>(null);
   const [surveys, setSurveys] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [user, setUser] = useState<any>(null);
 
   const [isSurveyModalOpen, setIsSurveyModalOpen] = useState(false);
   const [isBoqModalOpen, setIsBoqModalOpen] = useState(false);
@@ -48,8 +52,8 @@ export default function LocationDetailsPage() {
     try {
       const res = await bpi.get(
         `/cameras?filters[assigned_booth][documentId][$eq]=${encodeURIComponent(
-          locationDocId
-        )}&populate=*`
+          locationDocId,
+        )}&populate=*`,
       );
       setCameras(res.data.data || []);
     } catch (err) {
@@ -77,7 +81,7 @@ export default function LocationDetailsPage() {
   const fetchBoqs = async () => {
     try {
       const res = await bpi.get(
-        `/boqs?filters[location][documentId][$eq]=${id}&populate=location`
+        `/boqs?filters[location][documentId][$eq]=${id}&populate=location`,
       );
       setBoqs(res.data.data);
     } catch (err) {
@@ -85,14 +89,36 @@ export default function LocationDetailsPage() {
     }
   };
 
-  // 🔹 Fetch location details
+  // � Fetch current logged-in user
+  const fetchCurrentUser = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) {
+        console.warn("No token found. User not logged in.");
+        return;
+      }
+
+      // Get current user from auth endpoint
+      const res = await api.get("/users/me?populate=profile", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      console.log("Current user:", res.data);
+
+      setUser(res.data);
+    } catch (err) {
+      console.error("Error fetching current user:", err);
+    }
+  };
+
+  // �🔹 Fetch location details
   const fetchLocation = async () => {
     try {
       // ✅ Deep populate to include assembly + district details
       const res = await bpi.get(
         `/locations/${encodeURIComponent(
-          id
-        )}?populate[assembly][populate][district]=true&populate=boqs&populate=cameras`
+          id,
+        )}?populate[assembly][populate][district]=true&populate=boqs&populate=cameras`,
       );
 
       setLocation(res.data.data);
@@ -112,8 +138,8 @@ export default function LocationDetailsPage() {
       // filter by the actual relation field name (lowercase 'booth') and encode id
       const res = await bpi.get(
         `/surveys?filters[booth][documentId][$eq]=${encodeURIComponent(
-          id
-        )}&populate=raised_by`
+          id,
+        )}&populate=raised_by`,
       );
       setSurveys(res.data.data);
     } catch (err) {
@@ -121,17 +147,20 @@ export default function LocationDetailsPage() {
     }
   };
 
-  // single useEffect — fetch location, surveys and boqs once
+  // single useEffect — fetch location, surveys, boqs, and user once
   useEffect(() => {
     if (!id) return;
 
+    setLoadingInitial(true);
+    // Don't await - let it load in background
     const loadData = async () => {
-      setLoading(true);
       try {
-        await fetchLocation();
-
-        // Fetch surveys and BOQs
-        await Promise.all([fetchSurveys(), fetchBoqs()]);
+        await Promise.all([
+          fetchCurrentUser(),
+          fetchLocation(),
+          fetchSurveys(),
+          fetchBoqs(),
+        ]);
       } catch (err) {
         console.error("Error loading data:", err);
         toast({
@@ -140,7 +169,7 @@ export default function LocationDetailsPage() {
           description: "Failed to load location details.",
         });
       } finally {
-        setLoading(false);
+        setLoadingInitial(false);
       }
     };
 
@@ -179,7 +208,7 @@ export default function LocationDetailsPage() {
       (err) => {
         console.error(err);
         message.error("Failed to fetch GPS. Please allow permission.");
-      }
+      },
     );
   };
 
@@ -200,13 +229,13 @@ export default function LocationDetailsPage() {
     try {
       // check for existing camera at same position
       const q = `/cameras?filters[assigned_booth][id][$eq]=${locDbId}&filters[Position][$eq]=${encodeURIComponent(
-        cameraForm.Position
+        cameraForm.Position,
       )}`;
       const existing = await bpi.get(q);
 
       if (existing.data?.data?.length > 0) {
         message.error(
-          `A ${cameraForm.Position} camera already exists for this location.`
+          `A ${cameraForm.Position} camera already exists for this location.`,
         );
         setIsSubmitting(false);
         return;
@@ -266,9 +295,14 @@ export default function LocationDetailsPage() {
 
   // 🧾 Submit Survey
   const handleSurveySubmit = async () => {
+    if (!user?.documentId) {
+      message.error("User not logged in. Please refresh the page.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const userId = 1; // later replace with logged-in user
+      const userDocId = user.documentId; // Use logged-in user's documentId
 
       let uploadedPhotoIds: number[] = [];
 
@@ -285,7 +319,7 @@ export default function LocationDetailsPage() {
       }
 
       // 2️⃣ Create survey entry
-      await bpi.post("/surveys", {
+      await api.post("/surveys", {
         data: {
           booth: id,
           Power_Available: surveyForm.Power_Available,
@@ -295,7 +329,7 @@ export default function LocationDetailsPage() {
           GPS_Longitude: parseFloat(surveyForm.GPS_Longitude) || null,
           survey_date: surveyForm.survey_date.toISOString(),
           Remarks: surveyForm.Remarks,
-          raised_by: userId,
+          raised_by: userDocId,
           Photos: uploadedPhotoIds,
           airtel_signal: surveyForm.airtel_signal,
           jio_signal: surveyForm.jio_signal,
@@ -353,10 +387,19 @@ export default function LocationDetailsPage() {
     }
   };
 
-  if (loading)
+  if (loadingInitial)
     return (
-      <div className="flex justify-center items-center h-screen">
-        <Spin size="large" />
+      <div className="min-h-screen bg-gray-50 py-10 px-6">
+        <div className="max-w-5xl mx-auto bg-white shadow-lg rounded-2xl p-8">
+          <Skeleton active paragraph={{ rows: 2 }} className="mb-6" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            {[...Array(6)].map((_, i) => (
+              <Skeleton key={i} active paragraph={{ rows: 1 }} />
+            ))}
+          </div>
+          <Skeleton active paragraph={{ rows: 3 }} className="mt-10 mb-6" />
+          <Skeleton active paragraph={{ rows: 5 }} />
+        </div>
       </div>
     );
 
@@ -556,17 +599,14 @@ export default function LocationDetailsPage() {
             </Button>
           )}
 
+          <Button
+            onClick={() => setIsBoqModalOpen(true)}
+            className="bg-amber-500 hover:bg-amber-600 text-white flex items-center space-x-2"
+          >
+            <FileText className="w-4 h-4" />
+            <span>Raise BOQ</span>
+          </Button>
 
-
-	  
-            <Button
-              onClick={() => setIsBoqModalOpen(true)}
-              className="bg-amber-500 hover:bg-amber-600 text-white flex items-center space-x-2"
-            >
-              <FileText className="w-4 h-4" />
-              <span>Raise BOQ</span>
-            </Button>
-		
           {!allCamerasInstalled && (
             <Button
               onClick={() => setIsCameraModalOpen(true)}
@@ -699,10 +739,10 @@ export default function LocationDetailsPage() {
                                   boq.state === "Approved"
                                     ? "bg-green-100 text-green-700"
                                     : boq.state === "Rejected"
-                                    ? "bg-red-100 text-red-700"
-                                    : boq.state === "Completed"
-                                    ? "bg-blue-100 text-blue-700"
-                                    : "bg-gray-100 text-gray-700"
+                                      ? "bg-red-100 text-red-700"
+                                      : boq.state === "Completed"
+                                        ? "bg-blue-100 text-blue-700"
+                                        : "bg-gray-100 text-gray-700"
                                 }`}
                               >
                                 {boq.state || "Pending"}
@@ -880,7 +920,7 @@ export default function LocationDetailsPage() {
                       type="button"
                       onClick={() => {
                         const updated = surveyForm.photos.filter(
-                          (_: any, idx: number) => idx !== i
+                          (_: any, idx: number) => idx !== i,
                         );
                         setSurveyForm({ ...surveyForm, photos: updated });
                       }}

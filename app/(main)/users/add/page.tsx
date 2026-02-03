@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Input, Select, Upload, message, Spin } from "antd";
+import { Input, Select, Upload, message, Spin, Skeleton } from "antd";
 import { Button } from "@/components/ui/button";
 import { UploadOutlined } from "@ant-design/icons";
 import api from "@/lib/api";
@@ -38,6 +38,7 @@ export default function BlockCoordinatorPage() {
   const [roles, setRoles] = useState<any[]>([]); // Add roles state
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const router = useRouter();
 
   const url = process.env.NEXT_PUBLIC_API_URL;
@@ -52,9 +53,15 @@ export default function BlockCoordinatorPage() {
 
   useEffect(() => {
     if (token1) {
-      fetchUser();
-      fetchDistricts();
-      fetchRoles(); // Fetch roles
+      const initializeData = async () => {
+        setLoadingInitial(true);
+        try {
+          await Promise.all([fetchUser(), fetchDistricts(), fetchRoles()]);
+        } finally {
+          setLoadingInitial(false);
+        }
+      };
+      initializeData();
     }
   }, [token1]);
 
@@ -272,129 +279,164 @@ export default function BlockCoordinatorPage() {
         </h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <Input
-            placeholder="Full Name"
-            value={form.Full_Name}
-            onChange={(e) => setForm({ ...form, Full_Name: e.target.value })}
-          />
-          <Input
-            placeholder="Email"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-          />
-          <Input.Password
-            placeholder="Password"
-            value={form.password}
-            onChange={(e) => setForm({ ...form, password: e.target.value })}
-          />
-          <Input
-            placeholder="Phone Number"
-            value={form.phone_Number}
-            onChange={(e) => setForm({ ...form, phone_Number: e.target.value })}
-          />
+          {loadingInitial ? (
+            <>
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <Skeleton active paragraph={{ rows: 1 }} />
+              <div className="col-span-2">
+                <Skeleton active paragraph={{ rows: 3 }} />
+              </div>
+            </>
+          ) : (
+            <>
+              <Input
+                placeholder="Full Name"
+                value={form.Full_Name}
+                onChange={(e) =>
+                  setForm({ ...form, Full_Name: e.target.value })
+                }
+              />
+              <Input
+                placeholder="Email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+              <Input.Password
+                placeholder="Password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+              <Input
+                placeholder="Phone Number"
+                value={form.phone_Number}
+                onChange={(e) =>
+                  setForm({ ...form, phone_Number: e.target.value })
+                }
+              />
 
-          {/* 👤 Select Role */}
-          <Select
-            placeholder="Select Role *"
-            value={form.role || undefined}
-            onChange={(value) => setForm({ ...form, role: value })}
-          >
-            {roles.map((r: any) => (
-              <Option key={r.id} value={r.id.toString()}>
-                {r.name}
-              </Option>
-            ))}
-          </Select>
+              {/* 👤 Select Role */}
+              <Select
+                placeholder="Select Role *"
+                value={form.role || undefined}
+                onChange={(value) => setForm({ ...form, role: value })}
+              >
+                {roles.map((r: any) => (
+                  <Option key={r.id} value={r.id.toString()}>
+                    {r.name}
+                  </Option>
+                ))}
+              </Select>
 
-          <Input
-            placeholder="Aadhar"
-            value={form.Aadhar}
-            onChange={(e) => setForm({ ...form, Aadhar: e.target.value })}
-          />
-          <Input
-            placeholder="Father's Name"
-            value={form.Father_Name}
-            onChange={(e) => setForm({ ...form, Father_Name: e.target.value })}
-          />
-          <Input
-            placeholder="Mother's Name"
-            value={form.Mother_Name}
-            onChange={(e) => setForm({ ...form, Mother_Name: e.target.value })}
-          />
-          <Input
-            placeholder="Bank / UPI ID"
-            value={form.Bank_or_UPI}
-            onChange={(e) => setForm({ ...form, Bank_or_UPI: e.target.value })}
-          />
-          <Input
-            placeholder="Village"
-            value={form.Village}
-            onChange={(e) => setForm({ ...form, Village: e.target.value })}
-          />
-          <Input
-            placeholder="Pincode"
-            value={form.Pincode}
-            onChange={(e) => setForm({ ...form, Pincode: e.target.value })}
-          />
-          <Input
-            placeholder="State"
-            value={form.State}
-            onChange={(e) => setForm({ ...form, State: e.target.value })}
-          />
+              <Input
+                placeholder="Aadhar"
+                value={form.Aadhar}
+                onChange={(e) => setForm({ ...form, Aadhar: e.target.value })}
+              />
+              <Input
+                placeholder="Father's Name"
+                value={form.Father_Name}
+                onChange={(e) =>
+                  setForm({ ...form, Father_Name: e.target.value })
+                }
+              />
+              <Input
+                placeholder="Mother's Name"
+                value={form.Mother_Name}
+                onChange={(e) =>
+                  setForm({ ...form, Mother_Name: e.target.value })
+                }
+              />
+              <Input
+                placeholder="Bank / UPI ID"
+                value={form.Bank_or_UPI}
+                onChange={(e) =>
+                  setForm({ ...form, Bank_or_UPI: e.target.value })
+                }
+              />
+              <Input
+                placeholder="Village"
+                value={form.Village}
+                onChange={(e) => setForm({ ...form, Village: e.target.value })}
+              />
+              <Input
+                placeholder="Pincode"
+                value={form.Pincode}
+                onChange={(e) => setForm({ ...form, Pincode: e.target.value })}
+              />
+              <Input
+                placeholder="State"
+                value={form.State}
+                onChange={(e) => setForm({ ...form, State: e.target.value })}
+              />
 
-          {/* 🏛️ Select District */}
-          <Select
-            placeholder="Select District"
-            value={form.District || undefined}
-            onChange={(value) => {
-              setForm({ ...form, District: value, Assembly: "" });
-              fetchAssemblies(value);
-            }}
-          >
-            {districts.map((d) => (
-              <Option key={d.documentId} value={d.documentId}>
-                {d.district_name}
-              </Option>
-            ))}
-          </Select>
+              {/* 🏛️ Select District */}
+              <Select
+                placeholder="Select District"
+                value={form.District || undefined}
+                onChange={(value) => {
+                  setForm({ ...form, District: value, Assembly: "" });
+                  fetchAssemblies(value);
+                }}
+              >
+                {districts.map((d) => (
+                  <Option key={d.documentId} value={d.documentId}>
+                    {d.district_name}
+                  </Option>
+                ))}
+              </Select>
 
-          {/* 🗳️ Select Assembly */}
-          <Select
-            placeholder="Select Assembly"
-            value={form.Assembly || undefined}
-            onChange={(value) => setForm({ ...form, Assembly: value })}
-            disabled={!form.District}
-          >
-            {assemblies.map((a) => (
-              <Option key={a.documentId} value={a.documentId}>
-                {a.Assembly_Name}
-              </Option>
-            ))}
-          </Select>
+              {/* 🗳️ Select Assembly */}
+              <Select
+                placeholder="Select Assembly"
+                value={form.Assembly || undefined}
+                onChange={(value) => setForm({ ...form, Assembly: value })}
+                disabled={!form.District}
+              >
+                {assemblies.map((a) => (
+                  <Option key={a.documentId} value={a.documentId}>
+                    {a.Assembly_Name}
+                  </Option>
+                ))}
+              </Select>
 
-          {/* 📸 Photo Upload */}
-          <Upload
-            beforeUpload={(file) => {
-              setForm({ ...form, Photo: file });
-              return false;
-            }}
-            maxCount={1}
-            accept="image/*"
-          >
-            <Button className="bg-green-500 text-white hover:bg-green-600">
-              <UploadOutlined /> Upload Photo
-            </Button>
-          </Upload>
+              {/* 📸 Photo Upload */}
+              <Upload
+                beforeUpload={(file) => {
+                  setForm({ ...form, Photo: file });
+                  return false;
+                }}
+                maxCount={1}
+                accept="image/*"
+              >
+                <Button className="bg-green-500 text-white hover:bg-green-600">
+                  <UploadOutlined /> Upload Photo
+                </Button>
+              </Upload>
 
-          {/* 🏠 Address */}
-          <div className="col-span-2">
-            <Input.TextArea
-              placeholder="Address"
-              rows={3}
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-            />
-          </div>
+              {/* 🏠 Address */}
+              <div className="col-span-2">
+                <Input.TextArea
+                  placeholder="Address"
+                  rows={3}
+                  value={form.address}
+                  onChange={(e) =>
+                    setForm({ ...form, address: e.target.value })
+                  }
+                />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex justify-end mt-6">

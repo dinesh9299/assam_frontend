@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Button, Modal, Input, Select, message, Spin, Table, Tag } from "antd";
 import axios from "axios";
 import bpi from "@/lib/bpi";
+import api from "@/lib/api";
 
 const { Option } = Select;
 
@@ -21,12 +22,12 @@ export default function ManageBlocksPage() {
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<any>(null);
   const [assignCoordinatorId, setAssignCoordinatorId] = useState<string | null>(
-    null
+    null,
   );
 
   const [coordinators, setCoordinators] = useState<any[]>([]);
   const [selectedCoordinator, setSelectedCoordinator] = useState<string | null>(
-    null
+    null,
   );
 
   const baseurl = process.env.NEXT_PUBLIC_API_URL;
@@ -37,22 +38,43 @@ export default function ManageBlocksPage() {
     try {
       const token = localStorage.getItem("token");
       const headers = { Authorization: `Bearer ${token}` };
-      const token1 =process.env.NEXT_PUBLIC_AUTH_TOKEN || "";
+      const token1 = process.env.NEXT_PUBLIC_AUTH_TOKEN || "";
       const headers1 = { Authorization: `Bearer ${token1}` };
 
-      // 🧠 1️⃣ Get logged-in user
-      const userRes = await axios.get(`${baseurl}/app-user/me?populate=*`, {
-        headers,
+      // 1️⃣ Fetch the logged-in user
+      const userRes = await axios.get(`${baseurl}/users/me?populate=*`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
-      const currentUser = userRes.data.user;
+
+      console.log("🟢 Fetched logged-in user data:", userRes.data);
+
+      const currentUser = userRes.data.user || userRes.data;
       setUser(currentUser);
 
+      if (!currentUser) {
+        setError("Failed to fetch logged-in user.");
+        setLoading(false);
+        return;
+      }
+
       // 🔎 Fetch all app-users (we'll filter created-by-me below)
-      const allUsersRes = await bpi.get(`/app-users?populate=*`);
-      const allUsers = allUsersRes.data.data || [];
-      const createdByMe = allUsers.filter(
-        (u: any) => u.createdby_appuser?.documentId === currentUser.documentId
+      // Step 1: Get all app-users created by current user (as before)
+      const appUsersRes = await bpi.get(`/app-users?populate=createdby`);
+      const appUsersCreatedByMe = (appUsersRes.data.data || []).filter(
+        (u: any) =>
+          String(u?.createdby?.documentId) === String(currentUser?.documentId),
       );
+
+      // Step 2: Extract their documentIds
+      const appUserDocIds = appUsersCreatedByMe.map((u: any) => u.documentId);
+
+      // Step 3: Fetch users-permissions users whose 'profile' matches these app-user IDs
+      const usersRes = await api.get(
+        `/users?populate=profile&filters[profile][documentId][$in]=${appUserDocIds.join(",")}`,
+      );
+      const availableCoordinators = usersRes.data || [];
+
+      setCoordinators(availableCoordinators);
 
       // 🧠 3️⃣ Get user’s assembly
       const userAssembly = currentUser?.assemblies?.[0];
@@ -63,7 +85,7 @@ export default function ManageBlocksPage() {
 
       // 🧱 4️⃣ Fetch existing blocks for this assembly
       const blockRes = await bpi.get(
-        `/blocks?filters[Assembly][documentId][$eq]=${userAssembly.documentId}&populate[Assembly]=true&populate[assigned_coordinator]=true&populate[Locations]=true`
+        `/blocks?filters[Assembly][documentId][$eq]=${userAssembly.documentId}&populate[Assembly]=true&populate[assigned_coordinator]=true&populate[Locations]=true`,
         // 🧩 this can use admin token for broad read
       );
       const existingBlocks = blockRes.data.data || [];
@@ -90,14 +112,14 @@ export default function ManageBlocksPage() {
                 return null;
               })
               .filter(Boolean);
-          })
-        )
+          }),
+        ),
       );
 
       console.log("Blocks count:", existingBlocks.length);
       console.log(
         "Per-block locations:",
-        existingBlocks.map((b: any) => b.Locations?.length ?? 0)
+        existingBlocks.map((b: any) => b.Locations?.length ?? 0),
       );
       console.log("Assigned location ids (unique):", assignedLocationIds);
 
@@ -122,16 +144,15 @@ export default function ManageBlocksPage() {
         const baseUrl1 = `${baseurl}/locations?filters[assembly][documentId][$eq]=${userAssembly.documentId}&fields=id,documentId,PS_Name,PS_No&sort=id:asc`;
 
         do {
-          const res = await axios.get(
+          const res = await api.get(
             `${baseUrl1}&pagination[page]=${page}&pagination[pageSize]=${pageSize}`,
-            { headers: headers1 }
           );
           const data = res.data.data || [];
           all = all.concat(data);
           const pagination = res.data.meta?.pagination || {};
           totalPages = pagination.pageCount || 1;
           console.log(
-            `Fetched locations page ${page}/${totalPages} — items: ${data.length}`
+            `Fetched locations page ${page}/${totalPages} — items: ${data.length}`,
           );
           page++;
         } while (page <= totalPages);
@@ -165,11 +186,11 @@ export default function ManageBlocksPage() {
       });
       console.log(
         "Location documentId occurrence counts (sample):",
-        Object.entries(counts).slice(0, 10)
+        Object.entries(counts).slice(0, 10),
       );
       // show assigned ids occurrences
       assignedLocationIds.forEach((aid: string) =>
-        console.log("Assigned id occurrence:", aid, counts[String(aid)] ?? 0)
+        console.log("Assigned id occurrence:", aid, counts[String(aid)] ?? 0),
       );
 
       // Dedupe normalizedLocations by documentId (keep first)
@@ -184,16 +205,16 @@ export default function ManageBlocksPage() {
       // 🚫 7️⃣ Remove already-assigned locations (use deduped list)
       const assignedSet = new Set(assignedLocationIds.map(String));
       const availableLocations = dedupedLocations.filter(
-        (loc: any) => !assignedSet.has(String(loc.documentId))
+        (loc: any) => !assignedSet.has(String(loc.documentId)),
       );
 
       console.log(
         "🧭 Total Locations fetched from Strapi:",
-        normalizedLocations.length
+        normalizedLocations.length,
       );
       console.log(
         "🧱 Locations available for assignment (after filtering):",
-        availableLocations.length
+        availableLocations.length,
       );
 
       setLocations(availableLocations);
@@ -201,18 +222,14 @@ export default function ManageBlocksPage() {
       // 🧩 Debug Log
       console.log(
         "🧭 Total Locations fetched from Strapi:",
-        allLocations.length
+        allLocations.length,
       );
       console.log(
         "🧱 Locations available for assignment (after filtering):",
-        availableLocations.length
+        availableLocations.length,
       );
 
       // 🚫 8️⃣ Remove coordinators who are already assigned to any block
-      const availableCoordinators = createdByMe.filter(
-        (u: any) => !assignedCoordinatorIds.includes(u.documentId)
-      );
-      setCoordinators(availableCoordinators);
     } catch (err) {
       console.error("❌ Error loading data:", err);
       message.error("Failed to load data");
@@ -234,7 +251,7 @@ export default function ManageBlocksPage() {
       selectedCoordinator === null
     )
       return message.warning(
-        "Enter a block name, select locations and select coordinator"
+        "Enter a block name, select locations and select coordinator",
       );
 
     try {
@@ -250,6 +267,8 @@ export default function ManageBlocksPage() {
         createdByCoordinator: user.documentId,
         assigned_coordinator: selectedCoordinator, // 👈 add this
       };
+
+      console.log("Creating block with payload:", payload);
 
       await bpi.post("/blocks", { data: payload });
       message.success("Block created successfully!");
@@ -376,7 +395,7 @@ export default function ManageBlocksPage() {
                 <Option key={loc.documentId} value={loc.documentId} disabled>
                   {loc.PS_Name} (Already in {b.Block_Name})
                 </Option>
-              ))
+              )),
             )}
           </Select>
           <Select

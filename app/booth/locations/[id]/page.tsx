@@ -4,10 +4,20 @@ import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, ClipboardList, FileText, X, Wrench } from "lucide-react";
-import { Spin, Modal, Input, Switch, Select, DatePicker, message } from "antd";
+import {
+  Spin,
+  Modal,
+  Input,
+  Switch,
+  Select,
+  DatePicker,
+  message,
+  Image,
+} from "antd";
 import { useToast } from "@/hooks/use-toast";
 import dayjs from "dayjs";
 import bpi from "@/lib/bpi";
+import api from "@/lib/api";
 
 export default function LocationDetailsPage() {
   const { id } = useParams();
@@ -17,10 +27,37 @@ export default function LocationDetailsPage() {
   const [location, setLocation] = useState<any>(null);
   const [surveys, setSurveys] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<any>(null);
 
   const [isSurveyModalOpen, setIsSurveyModalOpen] = useState(false);
   const [isBoqModalOpen, setIsBoqModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // 🧠 State for Camera Modal
+  const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
+  const [cameraForm, setCameraForm] = useState({
+    Camera_ID: "",
+    Position: "IN", // default
+    state: "Installed",
+    photo: null as File | null,
+  });
+
+  const baseurl = process.env.NEXT_PUBLIC_BACKEND_URL;
+
+  const [cameras, setCameras] = useState<any[]>([]);
+
+  const fetchCameras = async (locationDocId: string) => {
+    if (!locationDocId) return; // 🧠 guard against null
+    try {
+      const res = await bpi.get(
+        `/cameras?filters[assigned_booth][documentId][$eq]=${encodeURIComponent(
+          locationDocId,
+        )}&populate=*`,
+      );
+      setCameras(res.data.data || []);
+    } catch (err) {
+      console.error("Error fetching cameras:", err);
+    }
+  };
 
   // 🧾 Survey Form
   const [surveyForm, setSurveyForm] = useState({
@@ -42,39 +79,50 @@ export default function LocationDetailsPage() {
   const fetchBoqs = async () => {
     try {
       const res = await bpi.get(
-        `/boqs?filters[location][documentId][$eq]=${id}&populate=location`
+        `/boqs?filters[location][documentId][$eq]=${id}&populate[location]=true&populate[raised_by]=true`,
       );
       setBoqs(res.data.data);
+      console.log("Fetched BOQs:", res.data.data);
     } catch (err) {
       console.error("Error fetching BOQs:", err);
     }
   };
 
-  useEffect(() => {
-    if (id) {
-      setLoading(true);
-      Promise.all([fetchLocation(), fetchSurveys(), fetchBoqs()]).finally(() =>
-        setLoading(false)
-      );
+  // � Fetch current logged-in user
+  const fetchCurrentUser = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) {
+        console.warn("No token found. User not logged in.");
+        return;
+      }
+
+      // Get current user from auth endpoint
+      const res = await api.get("/users/me?populate=profile", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      console.log("Current user:", res.data);
+
+      setUser(res.data);
+    } catch (err) {
+      console.error("Error fetching current user:", err);
     }
-  }, [id]);
+  };
 
-  // 🧰 BOQ Form
-  const [boqForm, setBoqForm] = useState({
-    kits_required: "",
-    additional_requirements: "",
-    Remarks: "",
-  });
-
-  // 🔹 Fetch location details
+  // �🔹 Fetch location details
   const fetchLocation = async () => {
     try {
+      // ✅ Deep populate to include assembly + district details
       const res = await bpi.get(
-        `/locations/${id}?populate[assembly][populate][district]=true&populate=boqs`
+        `/locations/${encodeURIComponent(
+          id,
+        )}?populate[assembly][populate][district]=true&populate=boqs&populate=cameras`,
       );
 
       setLocation(res.data.data);
     } catch (err) {
+      console.error("Error fetching location details:", err);
       toast({
         variant: "destructive",
         title: "Error",
@@ -86,8 +134,11 @@ export default function LocationDetailsPage() {
   // 🔹 Fetch surveys for this location
   const fetchSurveys = async () => {
     try {
+      // filter by the actual relation field name (lowercase 'booth') and encode id
       const res = await bpi.get(
-        `/surveys?filters[booth][documentId][$eq]=${id}&populate=raised_by`
+        `/surveys?filters[booth][documentId][$eq]=${encodeURIComponent(
+          id,
+        )}&populate=raised_by`,
       );
       setSurveys(res.data.data);
     } catch (err) {
@@ -95,14 +146,45 @@ export default function LocationDetailsPage() {
     }
   };
 
+  // single useEffect — fetch location, surveys, boqs, and user once
   useEffect(() => {
-    if (id) {
+    if (!id) return;
+
+    const loadData = async () => {
       setLoading(true);
-      Promise.all([fetchLocation(), fetchSurveys()]).finally(() =>
-        setLoading(false)
-      );
-    }
+      try {
+        await fetchCurrentUser();
+        await fetchLocation();
+
+        // Fetch surveys and BOQs
+        await Promise.all([fetchSurveys(), fetchBoqs()]);
+      } catch (err) {
+        console.error("Error loading data:", err);
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: "Failed to load location details.",
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadData();
   }, [id]);
+
+  useEffect(() => {
+    if (location?.documentId) {
+      fetchCameras(location.documentId);
+    }
+  }, [location]);
+
+  // 🧰 BOQ Form
+  const [boqForm, setBoqForm] = useState({
+    kits_required: "",
+    additional_requirements: "",
+    Remarks: "",
+  });
 
   // 📍 Get current location
   const getCurrentGPS = () => {
@@ -123,15 +205,101 @@ export default function LocationDetailsPage() {
       (err) => {
         console.error(err);
         message.error("Failed to fetch GPS. Please allow permission.");
-      }
+      },
     );
   };
 
-  // 🧾 Submit Survey
-  const handleSurveySubmit = async () => {
+  // 🎥 Handle Camera Submit
+  const handleCameraSubmit = async () => {
+    if (!cameraForm.Camera_ID) {
+      message.warning("Please enter a Camera ID");
+      return;
+    }
+
+    const locDbId = location?.id;
+    if (!locDbId) {
+      message.error("Location not loaded yet. Try again.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const userId = 1; // later replace with logged-in user
+      // check for existing camera at same position
+      const q = `/cameras?filters[assigned_booth][id][$eq]=${locDbId}&filters[Position][$eq]=${encodeURIComponent(
+        cameraForm.Position,
+      )}`;
+      const existing = await bpi.get(q);
+
+      if (existing.data?.data?.length > 0) {
+        message.error(
+          `A ${cameraForm.Position} camera already exists for this location.`,
+        );
+        setIsSubmitting(false);
+        return;
+      }
+
+      // 1️⃣ Upload photo if available
+      let uploadedPhotoId: number | null = null;
+      if (cameraForm.photo) {
+        const formData = new FormData();
+        formData.append("files", cameraForm.photo);
+
+        const uploadRes = await bpi.post("/upload", formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+
+        uploadedPhotoId = uploadRes.data?.[0]?.id || null;
+      }
+
+      // 2️⃣ Create camera record
+      await bpi.post("/cameras", {
+        data: {
+          Camera_ID: cameraForm.Camera_ID,
+          Position: cameraForm.Position,
+          state: cameraForm.state,
+          assigned_booth: location.documentId,
+          Photo: uploadedPhotoId, // ✅ link uploaded image
+        },
+      });
+
+      toast({
+        variant: "success",
+        title: "Camera Assigned",
+        description: `Camera (${cameraForm.Position}) added successfully.`,
+      });
+
+      setIsCameraModalOpen(false);
+      setCameraForm({
+        Camera_ID: "",
+        Position: "IN",
+        state: "Installed",
+        photo: null,
+      });
+      fetchCameras(location.documentId); // refresh
+    } catch (err) {
+      console.error("Camera assignment error:", err);
+      toast({
+        variant: "destructive",
+        title: "Failed",
+        description: "Could not assign camera. Please try again.",
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // 🔹 Fetch cameras for this location
+
+  // 🧾 Submit Survey
+  const handleSurveySubmit = async () => {
+    if (!user?.documentId) {
+      message.error("User not logged in. Please refresh the page.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const userDocId = user.documentId; // Use logged-in user's documentId
 
       let uploadedPhotoIds: number[] = [];
 
@@ -148,7 +316,7 @@ export default function LocationDetailsPage() {
       }
 
       // 2️⃣ Create survey entry
-      await bpi.post("/surveys", {
+      await api.post("/surveys", {
         data: {
           booth: id,
           Power_Available: surveyForm.Power_Available,
@@ -158,7 +326,7 @@ export default function LocationDetailsPage() {
           GPS_Longitude: parseFloat(surveyForm.GPS_Longitude) || null,
           survey_date: surveyForm.survey_date.toISOString(),
           Remarks: surveyForm.Remarks,
-          raised_by: userId,
+          raised_by: userDocId,
           Photos: uploadedPhotoIds,
           airtel_signal: surveyForm.airtel_signal,
           jio_signal: surveyForm.jio_signal,
@@ -196,6 +364,7 @@ export default function LocationDetailsPage() {
           additional_requirements: boqForm.additional_requirements,
           Remarks: boqForm.Remarks,
           state: "Pending",
+          raised_by: user?.documentId,
         },
       });
 
@@ -229,6 +398,11 @@ export default function LocationDetailsPage() {
     );
 
   const { PS_Name, PS_No, PS_Location, assembly } = location;
+
+  // 🧠 Check which cameras are already installed
+  const hasInCamera = cameras.some((cam) => cam.Position === "IN");
+  const hasOutCamera = cameras.some((cam) => cam.Position === "OUT");
+  const allCamerasInstalled = hasInCamera && hasOutCamera;
 
   const hasSurvey = surveys.length > 0; // check if survey already exists
 
@@ -311,20 +485,94 @@ export default function LocationDetailsPage() {
         </div>
 
         {/* 🎥 Camera Details */}
+        {/* 🎥 Camera Details */}
         <div className="mt-10">
           <h3 className="text-xl font-semibold text-gray-800 mb-4">
             Camera Details
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-gray-800">
-            <div>
-              <p className="font-semibold">IN Camera:</p>
-              <p>{location.IN_Camera || "Not Assigned"}</p>
-            </div>
-            <div>
-              <p className="font-semibold">OUT Camera:</p>
-              <p>{location.OUT_CAMERA || "Not Assigned"}</p>
-            </div>
+            {/* IN Camera */}
+            {cameras.some((cam) => cam.Position === "IN") ? (
+              cameras
+                .filter((cam) => cam.Position === "IN")
+                .map((cam) => (
+                  <div
+                    key={cam.id}
+                    className="border rounded-lg p-3 shadow-sm bg-gray-50"
+                  >
+                    <p className="font-semibold text-gray-700">
+                      IN Camera — {cam.Camera_ID}
+                    </p>
+                    <p className="text-sm text-gray-600 mt-1">
+                      State:{" "}
+                      <span
+                        className={`px-2 py-1 rounded text-xs font-medium ${
+                          cam.state === "Installed"
+                            ? "bg-green-100 text-green-700"
+                            : "bg-gray-100 text-gray-700"
+                        }`}
+                      >
+                        {cam.state}
+                      </span>
+                    </p>
+
+                    {cam.Photo?.url && (
+                      <div className="w-40 h-50">
+                        <Image
+                          src={`${baseurl}${cam.Photo.url}`}
+                          alt="Camera photo"
+                          className="mt-2 w-40 h-40 object-cover rounded-lg border"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))
+            ) : (
+              <p className="text-gray-500 italic">No IN Camera assigned yet.</p>
+            )}
+
+            {/* OUT Camera */}
+            {cameras.some((cam) => cam.Position === "OUT") ? (
+              cameras
+                .filter((cam) => cam.Position === "OUT")
+                .map((cam) => (
+                  <div
+                    key={cam.id}
+                    className="border rounded-lg p-3 shadow-sm bg-gray-50"
+                  >
+                    <p className="font-semibold text-gray-700">
+                      OUT Camera — {cam.Camera_ID}
+                    </p>
+                    <p className="text-sm text-gray-600 mt-1">
+                      State:{" "}
+                      <span
+                        className={`px-2 py-1 rounded text-xs font-medium ${
+                          cam.state === "Installed"
+                            ? "bg-green-100 text-green-700"
+                            : "bg-gray-100 text-gray-700"
+                        }`}
+                      >
+                        {cam.state}
+                      </span>
+                    </p>
+
+                    {cam.Photo?.url && (
+                      <div className="w-40 h-40">
+                        <Image
+                          src={`${baseurl}${cam.Photo.url}`}
+                          alt="Camera photo"
+                          className="mt-2  object-fill rounded-lg border"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))
+            ) : (
+              <p className="text-gray-500 italic">
+                No OUT Camera assigned yet.
+              </p>
+            )}
           </div>
         </div>
 
@@ -347,6 +595,16 @@ export default function LocationDetailsPage() {
             <FileText className="w-4 h-4" />
             <span>Raise BOQ</span>
           </Button>
+
+          {!allCamerasInstalled && (
+            <Button
+              onClick={() => setIsCameraModalOpen(true)}
+              className="bg-green-500 hover:bg-green-600 text-white flex items-center space-x-2"
+            >
+              <Wrench className="w-4 h-4" />
+              <span>Assign Camera</span>
+            </Button>
+          )}
         </div>
 
         {/* 🧾 Survey Details */}
@@ -438,7 +696,7 @@ export default function LocationDetailsPage() {
             <div className="overflow-x-auto border rounded-lg">
               <table className="min-w-full text-sm border-collapse">
                 <tbody>
-                  {location.boqs?.length ? (
+                  {boqs?.length ? (
                     <table className="min-w-full text-sm border-collapse">
                       <thead>
                         <tr className="bg-amber-100 text-gray-800 font-semibold text-left">
@@ -447,11 +705,12 @@ export default function LocationDetailsPage() {
                           <th className="px-4 py-2">Additional Requirements</th>
                           <th className="px-4 py-2">Remarks</th>
                           <th className="px-4 py-2">State</th>
+                          <th className="px-4 py-2">Raised By</th>
                           <th className="px-4 py-2">Created On</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {location.boqs.map((boq, index) => (
+                        {boqs.map((boq, index) => (
                           <tr
                             key={boq.id}
                             className="border-b hover:bg-gray-50 text-gray-700"
@@ -470,14 +729,17 @@ export default function LocationDetailsPage() {
                                   boq.state === "Approved"
                                     ? "bg-green-100 text-green-700"
                                     : boq.state === "Rejected"
-                                    ? "bg-red-100 text-red-700"
-                                    : boq.state === "Completed"
-                                    ? "bg-blue-100 text-blue-700"
-                                    : "bg-gray-100 text-gray-700"
+                                      ? "bg-red-100 text-red-700"
+                                      : boq.state === "Completed"
+                                        ? "bg-blue-100 text-blue-700"
+                                        : "bg-gray-100 text-gray-700"
                                 }`}
                               >
                                 {boq.state || "Pending"}
                               </span>
+                            </td>
+                            <td className="px-4 py-2">
+                              {boq.raised_by?.username || "—"}
                             </td>
                             <td className="px-4 py-2">
                               {new Date(boq.createdAt).toLocaleDateString()}
@@ -651,7 +913,7 @@ export default function LocationDetailsPage() {
                       type="button"
                       onClick={() => {
                         const updated = surveyForm.photos.filter(
-                          (_: any, idx: number) => idx !== i
+                          (_: any, idx: number) => idx !== i,
                         );
                         setSurveyForm({ ...surveyForm, photos: updated });
                       }}
@@ -756,6 +1018,101 @@ export default function LocationDetailsPage() {
               disabled={isSubmitting}
             >
               {isSubmitting ? "Submitting..." : "Submit BOQ"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 🎥 Camera Modal */}
+      <Modal
+        title="Assign Camera to Location"
+        open={isCameraModalOpen}
+        onCancel={() => setIsCameraModalOpen(false)}
+        footer={null}
+        centered
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Camera ID</label>
+            <Input
+              placeholder="Enter Camera ID"
+              value={cameraForm.Camera_ID}
+              onChange={(e) =>
+                setCameraForm({ ...cameraForm, Camera_ID: e.target.value })
+              }
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Position</label>
+            <Select
+              style={{ width: "100%" }}
+              value={cameraForm.Position}
+              onChange={(val) =>
+                setCameraForm({ ...cameraForm, Position: val })
+              }
+            >
+              {!hasInCamera && <Select.Option value="IN">IN</Select.Option>}
+              {!hasOutCamera && <Select.Option value="OUT">OUT</Select.Option>}
+            </Select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">State</label>
+            <Select
+              style={{ width: "100%" }}
+              value={cameraForm.state}
+              onChange={(val) => setCameraForm({ ...cameraForm, state: val })}
+            >
+              <Select.Option value="Installed">Installed</Select.Option>
+              <Select.Option value="Not Installed">Not Installed</Select.Option>
+            </Select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Camera Photo
+            </label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                setCameraForm({ ...cameraForm, photo: file });
+              }}
+            />
+
+            {cameraForm.photo && (
+              <div className="mt-2 relative group w-32 h-32 border rounded-md overflow-hidden">
+                <img
+                  src={URL.createObjectURL(cameraForm.photo)}
+                  alt="Camera preview"
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCameraForm({ ...cameraForm, photo: null })}
+                  className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-3 pt-4">
+            <Button
+              variant="outline"
+              onClick={() => setIsCameraModalOpen(false)}
+            >
+              <X className="w-4 h-4" /> Cancel
+            </Button>
+            <Button
+              onClick={handleCameraSubmit}
+              className="bg-green-500 hover:bg-green-600 text-white"
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "Submitting..." : "Assign Camera"}
             </Button>
           </div>
         </div>

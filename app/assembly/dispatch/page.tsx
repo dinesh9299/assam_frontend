@@ -6,6 +6,7 @@ import { UploadOutlined } from "@ant-design/icons";
 import { Button } from "@/components/ui/button";
 import axios from "axios";
 import dayjs from "dayjs";
+import api from "@/lib/api";
 
 export default function AssemblyToBlockDispatchPage() {
   const [user, setUser] = useState<any>(null);
@@ -30,12 +31,20 @@ export default function AssemblyToBlockDispatchPage() {
   const fetchUser = async () => {
     try {
       const token = localStorage.getItem("token");
-      const res = await axios.get(`${API_URL}/api/app-user/me?populate=*`, {
+      const res = await axios.get(`${API_URL}/api/users/me?populate=*`, {
         headers: { Authorization: `Bearer ${token}` },
       });
 
-      const currentUser = res.data.user;
+      console.log("Fetched user:", res.data);
+
+      const currentUser = res.data.user || res.data;
       setUser(currentUser);
+
+      if (!currentUser) {
+        message.error("Failed to fetch logged-in user.");
+        setLoading(false);
+        return;
+      }
 
       const userAssembly = currentUser?.assemblies?.[0];
       if (!userAssembly?.documentId) {
@@ -58,11 +67,8 @@ export default function AssemblyToBlockDispatchPage() {
   const fetchBlocks = async (assemblyDocId: string) => {
     try {
       const token = localStorage.getItem("token");
-      const res = await axios.get(
-        `${API_URL}/api/blocks?filters[Assembly][documentId][$eq]=${assemblyDocId}`,
-        {
-          headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
-        }
+      const res = await api.get(
+        `/blocks?filters[Assembly][documentId][$eq]=${assemblyDocId}`,
       );
       setBlocks(res.data.data || []);
     } catch (err) {
@@ -71,14 +77,13 @@ export default function AssemblyToBlockDispatchPage() {
     }
   };
 
-  const AUTH_TOKEN =process.env.NEXT_PUBLIC_AUTH_TOKEN;
+  const AUTH_TOKEN = process.env.NEXT_PUBLIC_AUTH_TOKEN;
 
   // 🔹 Fetch dispatches sent from this assembly
   const fetchDispatches = async (assemblyDocId: string) => {
     try {
-      const res = await axios.get(
+      const res = await api.get(
         `${API_URL}/api/dispatches?filters[from_assembly][documentId][$eq]=${assemblyDocId}&populate=To_Block&populate=Photo`,
-        { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } }
       );
 
       setDispatches(res.data.data || []);
@@ -114,29 +119,25 @@ export default function AssemblyToBlockDispatchPage() {
         uploadedPhotoId = uploadRes.data?.[0]?.id;
       }
 
-      await axios.post(
-        `${API_URL}/api/dispatches`,
-        {
-          data: {
-            From_Level: "Assembly",
-            To_Level: "Block",
-            from_assembly: {
-              connect: [{ documentId: assembly.documentId }],
-            },
-            To_Block: {
-              connect: [{ documentId: form.to_block }],
-            },
-            Material_Name: form.Material_Name,
-            Quantity: parseInt(form.Quantity),
-            Dispatched_By: user?.Full_Name || "Assembly Coordinator",
-            Dispatched_On: new Date(),
-            Remarks: form.Remarks,
-            State: "Pending",
-            Photo: uploadedPhotoId,
+      await api.post(`${API_URL}/api/dispatches`, {
+        data: {
+          From_Level: "Assembly",
+          To_Level: "Block",
+          from_assembly: {
+            connect: [{ documentId: assembly.documentId }],
           },
+          To_Block: {
+            connect: [{ documentId: form.to_block }],
+          },
+          Material_Name: form.Material_Name,
+          Quantity: parseInt(form.Quantity),
+          Dispatched_By: user?.Full_Name || "Assembly Coordinator",
+          Dispatched_On: new Date(),
+          Remarks: form.Remarks,
+          State: "Pending",
+          Photo: uploadedPhotoId,
         },
-        { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } }
-      );
+      });
 
       message.success("Dispatch created successfully!");
       setIsModalVisible(false);

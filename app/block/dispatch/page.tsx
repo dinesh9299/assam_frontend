@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Table, Button, Spin, message, Modal } from "antd";
 import axios from "axios";
 import dayjs from "dayjs";
-import bpi from "@/lib/bpi"; // ✅ use same axios instance like in your working page
+import api from "@/lib/api";
 
 export default function BlockDispatchPage() {
   const [user, setUser] = useState<any>(null);
@@ -16,6 +16,23 @@ export default function BlockDispatchPage() {
 
   const API_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
   const ADMIN_TOKEN = process.env.NEXT_PUBLIC_AUTH_TOKEN || "";
+
+  // Helper function for authenticated API calls
+  const apiGet = async (url: string) => {
+    return await axios.get(`${API_URL}/api${url}`, {
+      headers: {
+        Authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+    });
+  };
+
+  const apiPut = async (url: string, data: any) => {
+    return await axios.put(`${API_URL}/api${url}`, data, {
+      headers: {
+        Authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+    });
+  };
 
   // ✅ Safe helper for reading documentId or id
   const readDocId = (obj: any) => {
@@ -39,23 +56,40 @@ export default function BlockDispatchPage() {
         return;
       }
 
-      // 1️⃣ Fetch logged-in user
-      const userRes = await bpi.get("/app-user/me?populate=*", {
+      // 1️⃣ Fetch logged-in user (users-permissions user)
+      const userRes = await axios.get(`${API_URL}/api/users/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const currentUser = userRes.data.user;
+      const authUser = userRes.data;
+      if (!authUser?.documentId) {
+        throw new Error("Auth user missing");
+      }
+
+      // 2️⃣ Get full user with profile populated
+      const profileRes = await axios.get(
+        `${API_URL}/api/users/${authUser.id}?populate=profile`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+      const profile = profileRes.data.profile;
+      if (!profile) {
+        message.error("Coordinator profile not found.");
+        return;
+      }
+
+      const currentUser = { ...authUser, profile };
       setUser(currentUser);
 
-      // 2️⃣ Fetch all blocks with assigned_coordinator populated
-      const blocksRes = await bpi.get(
+      // 3️⃣ Fetch all blocks with assigned_coordinator populated
+      const blocksRes = await api.get(
         `/blocks?populate[assigned_coordinator]=true&populate[Assembly]=true`,
-        { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } }
       );
       const allBlocks = blocksRes.data.data || [];
 
-      // 3️⃣ Filter blocks assigned to this user
+      // 4️⃣ Filter blocks assigned to this user (use authUser.documentId)
       const myBlocks = allBlocks.filter(
-        (b: any) => readDocId(b.assigned_coordinator) === currentUser.documentId
+        (b: any) => readDocId(b.assigned_coordinator) === authUser.documentId,
       );
 
       if (myBlocks.length === 0) {
@@ -67,7 +101,7 @@ export default function BlockDispatchPage() {
       const myBlock = myBlocks[0];
       setBlock(myBlock);
 
-      // 4️⃣ Fetch dispatches for this block
+      // 5️⃣ Fetch dispatches for this block
       await fetchDispatches(readDocId(myBlock));
     } catch (err: any) {
       console.error("❌ Error fetching user/block:", err);
@@ -81,9 +115,8 @@ export default function BlockDispatchPage() {
   const fetchDispatches = async (blockDocId: string) => {
     if (!blockDocId) return;
     try {
-      const res = await bpi.get(
+      const res = await api.get(
         `/dispatches?filters[To_Block][documentId][$eq]=${blockDocId}&populate[Photo]=true&populate[from_assembly]=true`,
-        { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } }
       );
       const dispatchList = res.data.data || [];
       setDispatches(dispatchList);
@@ -97,20 +130,13 @@ export default function BlockDispatchPage() {
   const handleConfirmReceipt = async () => {
     if (!selectedDispatch) return;
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return message.error("Token missing.");
-
-      await bpi.put(
-        `/dispatches/${selectedDispatch.documentId}`,
-        {
-          data: {
-            State: "Delivered",
-            Received_By: user?.Full_Name || "Block Coordinator",
-            Received_On: new Date(),
-          },
+      await api.put(`/dispatches/${selectedDispatch.documentId}`, {
+        data: {
+          State: "Delivered",
+          Received_By: user?.profile?.Full_Name || "Block Coordinator",
+          Received_On: new Date().toISOString(),
         },
-        { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } }
-      );
+      });
 
       message.success("✅ Dispatch marked as received!");
       setConfirmModal(false);

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Spin, message } from "antd";
+import { Spin, message, Skeleton } from "antd";
 import { Button } from "@/components/ui/button";
 import bpi from "@/lib/api";
 import { ArrowLeft } from "lucide-react";
@@ -12,11 +12,13 @@ export default function DistrictDetailsPage() {
   const { id } = useParams();
   const router = useRouter();
   const [district, setDistrict] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadingData, setLoadingData] = useState(false);
 
   // 🔹 Fetch District + Assemblies + Coordinators
   const fetchData = async () => {
     try {
+      setLoadingData(true);
       const districtRes = await bpi.get(
         `/districts/${id}?populate[assemblies][populate]=assembly_coordinator`,
       );
@@ -26,15 +28,22 @@ export default function DistrictDetailsPage() {
       console.error("Error fetching district details:", err);
       message.error("Failed to fetch district details");
     } finally {
-      setLoading(false);
+      setLoadingData(false);
     }
   };
 
   useEffect(() => {
-    if (id) fetchData();
+    const loadData = async () => {
+      if (id) {
+        setLoadingInitial(true);
+        await fetchData();
+        setLoadingInitial(false);
+      }
+    };
+    loadData();
   }, [id]);
 
-  if (loading)
+  if (loadingInitial)
     return (
       <div className="flex justify-center items-center h-screen">
         <Spin size="large" />
@@ -82,7 +91,30 @@ export default function DistrictDetailsPage() {
               </tr>
             </thead>
             <tbody>
-              {district.assemblies?.length ? (
+              {loadingData ? (
+                [...Array(5)].map((_, i) => (
+                  <tr key={`skeleton-${i}`} className="border-b">
+                    <td className="px-4 py-2">
+                      <Skeleton active paragraph={{ rows: 0 }} />
+                    </td>
+                    <td className="px-4 py-2">
+                      <Skeleton active paragraph={{ rows: 0 }} />
+                    </td>
+                    <td className="px-4 py-2">
+                      <Skeleton active paragraph={{ rows: 0 }} />
+                    </td>
+                    <td className="px-4 py-2">
+                      <Skeleton active paragraph={{ rows: 0 }} />
+                    </td>
+                    <td className="px-4 py-2">
+                      <Skeleton active paragraph={{ rows: 0 }} />
+                    </td>
+                    <td className="px-4 py-2">
+                      <Skeleton active paragraph={{ rows: 0 }} />
+                    </td>
+                  </tr>
+                ))
+              ) : district.assemblies?.length ? (
                 district.assemblies.map((assembly: any) => {
                   const coordinator = assembly.coordinators?.[0]; // first assigned coordinator
                   return (
@@ -113,7 +145,9 @@ export default function DistrictDetailsPage() {
                     colSpan={6}
                     className="text-center text-gray-500 py-4 italic"
                   >
-                    No assemblies found in this district.
+                    {loadingData
+                      ? "Loading assemblies..."
+                      : "No assemblies found in this district."}
                   </td>
                 </tr>
               )}

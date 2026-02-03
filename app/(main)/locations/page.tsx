@@ -6,7 +6,7 @@ import { FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import bpi from "@/lib/api";
-import { Input, Select, Spin } from "antd"; // using antd select for quick dropdown
+import { Input, Select, Spin, Skeleton } from "antd"; // using antd select for quick dropdown
 import { useRouter } from "next/navigation";
 // import api from "@/lib/bpi";
 
@@ -16,7 +16,8 @@ export default function UploadAssembliesAndLocationsPage() {
   const [locationFile, setLocationFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
+  const [loadingLocations, setLoadingLocations] = useState<boolean>(false);
   const [assemblies, setAssemblies] = useState<any[]>([]);
   // locations now holds only the current page of results
   const [locations, setLocations] = useState<any[]>([]);
@@ -88,7 +89,7 @@ export default function UploadAssembliesAndLocationsPage() {
     assemblyId = selectedAssembly,
   ) => {
     try {
-      setLoading(true);
+      setLoadingLocations(true);
       if (pSize === "all") {
         // fetch all pages in chunks of 1000 to avoid timeouts (streaming)
         const chunk = 1000;
@@ -128,7 +129,7 @@ export default function UploadAssembliesAndLocationsPage() {
     } catch (err) {
       console.error("Error fetching locations:", err);
     } finally {
-      setLoading(false);
+      setLoadingLocations(false);
     }
   };
 
@@ -160,13 +161,13 @@ export default function UploadAssembliesAndLocationsPage() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        setLoading(true);
+        setLoadingInitial(true);
         await Promise.all([fetchDistricts(), fetchAssemblies()]);
         setTimeout(() => fetchLocations(1, 50, ""), 300); // small delay
       } catch (err) {
         console.error("Error loading data:", err);
       } finally {
-        setLoading(false);
+        setLoadingInitial(false);
       }
     };
 
@@ -551,9 +552,82 @@ export default function UploadAssembliesAndLocationsPage() {
     }
   };
 
+  const handleFullUpload = async () => {
+    if (!locationFile) return;
+
+    setIsUploading(true);
+    setProgress(0);
+
+    try {
+      const buffer = await locationFile.arrayBuffer();
+      const workbook = XLSX.read(buffer);
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(sheet, {
+        defval: null,
+        raw: false,
+      });
+
+      // const normalizedRows = rows.map((r: any) => ({
+      //   ...r,
+      //   Latitude:
+      //     r["Latitude"] !== null && r["Latitude"] !== undefined
+      //       ? String(r["Latitude"]).trim()
+      //       : null,
+      //   Longitude:
+      //     r["Longitude"] !== null && r["Longitude"] !== undefined
+      //       ? String(r["Longitude"]).trim()
+      //       : null,
+      // }));
+
+      const normalizedRows = rows.map((r: any) => {
+        const lacRaw = r["LAC No."];
+
+        let lacNo = null;
+        let assemblyName = null;
+
+        if (typeof lacRaw === "string") {
+          const match = lacRaw.match(/^(\d+)\s*\((.+)\)$/);
+          if (match) {
+            lacNo = match[1]; // "6"
+            assemblyName = match[2]; // "GOLAKGANJ"
+          }
+        }
+
+        return {
+          ...r,
+          "LAC No.": lacNo,
+          ASMBLY_NAME: assemblyName,
+        };
+      });
+
+      // 🚀 Single API call
+      await bpi.post("/bulk-upload/locations", {
+        rows: normalizedRows,
+      });
+
+      toast({
+        variant: "success",
+        title: "Upload Successful",
+        description: "Districts, Assemblies & Locations uploaded",
+      });
+
+      fetchDistricts();
+      fetchAssemblies();
+      fetchLocations();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Upload Failed",
+        description: err.message || "Something went wrong",
+      });
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 ">
-      {loading ? (
+      {loadingInitial ? (
         <div className="space-y-3 flex justify-center h-screen items-center align-middle border  animate-pulse">
           <Spin size="large" />
         </div>
@@ -563,7 +637,7 @@ export default function UploadAssembliesAndLocationsPage() {
           <div className=" w-full mx-auto bg-white shadow-lg rounded-2xl p-8 space-y-10">
             {/* 🟪 Assemblies Upload Section 	*/}
 
-            <div>
+            {/* <div>
               <div className="flex items-center space-x-3 mb-4">
                 <FileSpreadsheet className="w-6 h-6 text-indigo-500" />
                 <h2 className="text-xl font-semibold text-gray-800">
@@ -584,7 +658,7 @@ export default function UploadAssembliesAndLocationsPage() {
                   {isUploading ? "Uploading..." : "Upload Assemblies"}
                 </Button>
               </div>
-            </div>
+            </div> */}
 
             {/* <hr className="my-6" /> */}
 
@@ -598,7 +672,7 @@ export default function UploadAssembliesAndLocationsPage() {
                 </h2>
               </div>
               <div className="flex items-center gap-4">
-                <input
+                {/* <input
                   type="file"
                   accept=".xlsx,.xls"
                   onChange={(e) => setLocationFile(e.target.files?.[0] || null)}
@@ -609,6 +683,22 @@ export default function UploadAssembliesAndLocationsPage() {
                   className="bg-amber-500 hover:bg-amber-600 text-white"
                 >
                   {isUploading ? "Uploading..." : "Upload Locations"}
+                </Button> */}
+
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => setLocationFile(e.target.files?.[0] || null)}
+                />
+
+                <Button
+                  onClick={handleFullUpload}
+                  disabled={isUploading}
+                  className="bg-indigo-600 text-white"
+                >
+                  {isUploading
+                    ? "Uploading..."
+                    : "Upload Districts + Assemblies + Locations"}
                 </Button>
               </div>
             </div>
@@ -980,7 +1070,28 @@ export default function UploadAssembliesAndLocationsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {paginatedLocations.length ? (
+                    {loadingLocations ? (
+                      // Show skeleton loaders while fetching
+                      [...Array(5)].map((_, index) => (
+                        <tr key={`skeleton-${index}`} className="border-b">
+                          <td className="px-4 py-2">
+                            <Skeleton active paragraph={{ rows: 0 }} />
+                          </td>
+                          <td className="px-4 py-2">
+                            <Skeleton active paragraph={{ rows: 0 }} />
+                          </td>
+                          <td className="px-4 py-2">
+                            <Skeleton active paragraph={{ rows: 0 }} />
+                          </td>
+                          <td className="px-4 py-2">
+                            <Skeleton active paragraph={{ rows: 0 }} />
+                          </td>
+                          <td className="px-4 py-2">
+                            <Skeleton active paragraph={{ rows: 0 }} />
+                          </td>
+                        </tr>
+                      ))
+                    ) : paginatedLocations.length ? (
                       paginatedLocations.map((loc, index) => (
                         <tr
                           key={loc.documentId}

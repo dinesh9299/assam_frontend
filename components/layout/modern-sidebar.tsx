@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   LayoutDashboard,
@@ -26,12 +26,13 @@ import axios from "axios";
 
 const navigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  // { name: "Surveys", href: "/surveys", icon: FileText },
+  { name: "Surveys", href: "/surveys", icon: FileText },
   // { name: "Projects", href: "/projects", icon: FileText },
   // { name: "Cameras", href: "/cameras", icon: Camera },
-  { name: "Locations", href: "/locations", icon: MapPin },
-  { name: "Districts & Coordinators", href: "/districts", icon: Map },
-  // { name: "Sites", href: "/sites1", icon: TableProperties },
+  { name: "Districts", href: "/districts", icon: Map },
+  { name: "Assemblies", href: "/assemblies", icon: TableProperties },
+  { name: "Booths", href: "/locations", icon: MapPin },
+
   // { name: "BOQ", href: "/boqs1", icon: TableProperties },
   // { name: "BOQ", href: "/test", icon: TableProperties },
   // { name: "Products", href: "/products", icon: ShoppingCart },
@@ -106,17 +107,28 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
     return () => clearTimeout(timer);
   }, []);
 
+  const router = useRouter();
+
   const NavItems = React.memo(({ isCollapsed, pathname, onClose }: any) => (
     <>
       {navigation.map((item) => {
         const isActive = pathname.startsWith(item.href);
         return (
-          <Link key={item.name} href={item.href} onClick={onClose}>
+          <button
+            key={item.name}
+            onClick={() => {
+              // navigate immediately and close sidebar
+              router.push(item.href);
+              onClose && onClose();
+            }}
+            className="w-full text-left"
+            aria-current={isActive ? "page" : undefined}
+          >
             <motion.div
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
               className={cn(
-                "flex items-center rounded-2xl transition-all duration-200",
+                "flex items-center rounded-2xl transition-all duration-200 w-full",
                 isCollapsed
                   ? "justify-center px-0 py-3"
                   : "px-4 py-3 space-x-3",
@@ -137,7 +149,7 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
                 </motion.span>
               )}
             </motion.div>
-          </Link>
+          </button>
         );
       })}
     </>
@@ -215,6 +227,27 @@ export function ModernSidebar({ isOpen = false, onClose }: ModernSidebarProps) {
           onClose={onClose}
         />
       </nav>
+
+      {/* Quick Action Button — Standalone & Highlighted */}
+      {!isCollapsed && (
+        <div className="px-4 pb-4">
+          <Link href="/surveys/new" passHref>
+            <motion.div
+              whileHover={{
+                scale: 1.03,
+                boxShadow: "0 4px 12px rgba(0,173,231,0.3)",
+              }}
+              whileTap={{ scale: 0.98 }}
+              className="group"
+            >
+              <PillButton className="w-full bg-gradient-to-r from-[#00ADE7] to-[#305292] text-white font-medium shadow-md hover:shadow-lg transition-shadow duration-200">
+                <Plus className="w-4 h-4 mr-2 group-hover:rotate-90 transition-transform" />
+                New Survey
+              </PillButton>
+            </motion.div>
+          </Link>
+        </div>
+      )}
 
       {/* Footer */}
       {!isCollapsed && (

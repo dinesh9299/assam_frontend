@@ -1,7 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Input, Select, Spin, Table, Tag, Button, Modal, Space } from "antd";
+import {
+  Input,
+  Select,
+  Spin,
+  Table,
+  Tag,
+  Button,
+  Modal,
+  Space,
+  Skeleton,
+} from "antd";
 import { EyeOutlined, DeleteOutlined, EditOutlined } from "@ant-design/icons";
 import api from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -10,7 +20,8 @@ const { Option } = Select;
 
 export default function UsersPage() {
   const [users, setUsers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(false);
+  const [loadingTable, setLoadingTable] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRole, setSelectedRole] = useState("all");
   const [roles, setRoles] = useState<any[]>([]);
@@ -20,17 +31,26 @@ export default function UsersPage() {
   const router = useRouter();
 
   useEffect(() => {
-    // Get logged-in user ID from localStorage
-    const userData = localStorage.getItem("userData");
-    if (userData) {
+    const initializeData = async () => {
       try {
-        const user = JSON.parse(userData);
-        setLoggedInUserId(user.id);
-        fetchUsersWithFilters(searchTerm, selectedRole, 1, 10, user.id);
+        // Get logged-in user ID from localStorage
+        const userData = localStorage.getItem("userData");
+        if (userData) {
+          const user = JSON.parse(userData);
+          setLoggedInUserId(user.id);
+        }
+
+        // Fetch users on initial load
+        setLoadingInitial(true);
+        await fetchUsersWithFilters("", "all", 1, 10, null);
+        setLoadingInitial(false);
       } catch (err) {
-        console.error("Error parsing user data:", err);
+        console.error("Error initializing data:", err);
+        setLoadingInitial(false);
       }
-    }
+    };
+
+    initializeData();
     fetchRoles();
   }, []);
 
@@ -79,18 +99,13 @@ export default function UsersPage() {
     page = 1,
     pageSize = 10,
     userId: number | null = null,
-  ) => {
-    setLoading(true);
+  ): Promise<void> => {
+    setLoadingTable(true);
     try {
       // Nested populate to get profile with createdby user details
       let url = `/users?populate[role]=true&populate[profile][populate][createdby]=*&pagination[page]=${page}&pagination[pageSize]=${pageSize}`;
 
-      // Filter by logged-in user as creator
-      if (userId) {
-        url += `&filters[profile][createdby][id][$eq]=${userId}`;
-      }
-
-      if (search.trim()) {
+      if (search && search.trim()) {
         url += `&filters[email][$contains]=${encodeURIComponent(search.trim())}`;
       }
 
@@ -100,15 +115,33 @@ export default function UsersPage() {
 
       console.log("Fetching users with URL:", url);
       const res = await api.get(url);
-      console.log("Fetched users:", res.data);
+      console.log("Raw API response:", res.data);
 
-      setUsers(res.data || []);
-      setTotal(res.data.meta?.pagination?.total || 0);
+      // Handle different response structures
+      let usersData: any[] = [];
+      let totalCount = 0;
+
+      if (Array.isArray(res.data)) {
+        // Response is direct array
+        usersData = res.data;
+        totalCount = res.data.length;
+      } else if (res.data.data && Array.isArray(res.data.data)) {
+        // Response has data property
+        usersData = res.data.data;
+        totalCount = res.data.meta?.pagination?.total || res.data.data.length;
+      }
+
+      console.log("Processed users data:", usersData, "Total:", totalCount);
+
+      setUsers(usersData);
+      setTotal(totalCount);
       setPagination({ current: page, pageSize });
     } catch (err) {
       console.error("Error fetching users:", err);
+      setUsers([]);
+      setTotal(0);
     } finally {
-      setLoading(false);
+      setLoadingTable(false);
     }
   };
 
@@ -340,16 +373,26 @@ export default function UsersPage() {
             onChange={handleRoleFilter}
           >
             <Option value="all">All Roles</Option>
-            {roles.map((role: any) => (
-              <Option key={role.id} value={role.id.toString()}>
-                {role.name}
-              </Option>
-            ))}
+            {roles
+              .filter(
+                (role: any) =>
+                  ![
+                    "authenticated",
+                    "public",
+                    "Authenticated",
+                    "Public",
+                  ].includes(role.name),
+              )
+              .map((role: any) => (
+                <Option key={role.id} value={role.id.toString()}>
+                  {role.name}
+                </Option>
+              ))}
           </Select>
         </div>
 
         {/* Table */}
-        {loading ? (
+        {loadingInitial ? (
           <div className="flex justify-center items-center h-96">
             <Spin size="large" />
           </div>
@@ -358,6 +401,7 @@ export default function UsersPage() {
             columns={columns}
             dataSource={users}
             rowKey={(record) => record.id}
+            loading={loadingTable}
             pagination={{
               current: pagination.current,
               pageSize: pagination.pageSize,

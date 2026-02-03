@@ -52,8 +52,14 @@ export default function AssemblyCoordinatorDashboardPage() {
       const userRes = await api.get(`/users/me?populate=*`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const u = userRes.data.user;
+      const u = userRes.data.user || userRes.data;
       setUser(u);
+
+      if (!u) {
+        message.error("Failed to fetch logged-in user.");
+        setLoading(false);
+        return;
+      }
 
       const userAssembly = u.assemblies?.[0];
       if (!userAssembly) {
@@ -67,9 +73,8 @@ export default function AssemblyCoordinatorDashboardPage() {
 
       // 2️⃣ Fetch total blocks under assembly
       // 2️⃣ Fetch total blocks under assembly
-      const blockRes = await axios.get(
+      const blockRes = await api.get(
         `${API}/api/blocks?filters[Assembly][documentId][$eq]=${assemblyId}&pagination[pageSize]=1000&populate[Locations]=true`,
-        { headers: { Authorization: `Bearer ${adminToken}` } },
       );
       const allBlocks = blockRes.data.data || [];
       const totalBlocks = allBlocks.length;
@@ -80,9 +85,8 @@ export default function AssemblyCoordinatorDashboardPage() {
       let page = 1;
 
       while (true) {
-        const res = await axios.get(
+        const res = await api.get(
           `${API}/api/locations?filters[assembly][documentId][$eq]=${assemblyId}&pagination[page]=${page}&pagination[pageSize]=100`,
-          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
 
         const pageData = res.data.data || [];
@@ -104,9 +108,8 @@ export default function AssemblyCoordinatorDashboardPage() {
       let raisedSurveyIds = new Set<string>();
       let surveyPage = 1;
       while (true) {
-        const res = await axios.get(
+        const res = await api.get(
           `${API}/api/surveys?filters[booth][assembly][documentId][$eq]=${assemblyId}&pagination[page]=${surveyPage}&pagination[pageSize]=100&populate=booth`,
-          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
 
         const data = res.data.data || [];
@@ -125,9 +128,8 @@ export default function AssemblyCoordinatorDashboardPage() {
       let raisedBoqIds = new Set<string>();
       let boqPage = 1;
       while (true) {
-        const res = await axios.get(
+        const res = await api.get(
           `${API}/api/boqs?filters[location][assembly][documentId][$eq]=${assemblyId}&pagination[page]=${boqPage}&pagination[pageSize]=100&populate=location`,
-          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
 
         const data = res.data.data || [];
@@ -143,15 +145,13 @@ export default function AssemblyCoordinatorDashboardPage() {
       const raisedBoqs = raisedBoqIds.size;
 
       // 6️⃣ Build block-wise summary (fixed logic)
-      const allSurveysRes = await axios.get(
+      const allSurveysRes = await api.get(
         `${API}/api/surveys?filters[booth][assembly][documentId][$eq]=${assemblyId}&pagination[pageSize]=1000&populate=booth`,
-        { headers: { Authorization: `Bearer ${adminToken}` } },
       );
       const allSurveys = allSurveysRes.data.data || [];
 
-      const allBoqsRes = await axios.get(
+      const allBoqsRes = await api.get(
         `${API}/api/boqs?filters[location][assembly][documentId][$eq]=${assemblyId}&pagination[pageSize]=1000&populate=location`,
-        { headers: { Authorization: `Bearer ${adminToken}` } },
       );
       const allBoqs = allBoqsRes.data.data || [];
 
@@ -160,9 +160,8 @@ export default function AssemblyCoordinatorDashboardPage() {
       let camPage = 1;
 
       while (true) {
-        const res = await axios.get(
+        const res = await api.get(
           `${API}/api/cameras?filters[assigned_booth][assembly][documentId][$eq]=${assemblyId}&pagination[page]=${camPage}&pagination[pageSize]=100&populate=assigned_booth`,
-          { headers: { Authorization: `Bearer ${adminToken}` } },
         );
         const pageData = res.data.data || [];
         allCameras = allCameras.concat(pageData);

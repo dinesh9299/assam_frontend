@@ -22,6 +22,7 @@ export default function DistrictDispatchPage() {
   const [assemblies, setAssemblies] = useState<any[]>([]);
   const [dispatches, setDispatches] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [tableLoading, setTableLoading] = useState(false); // only table spinner
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -80,7 +81,7 @@ export default function DistrictDispatchPage() {
 
     try {
       const res = await api.get(
-        `/districts?filters[district_coordinator][id][$eq]=${userId}&populate[assemblies][populate]=*`
+        `/districts?filters[district_coordinator][id][$eq]=${userId}&populate[assemblies][populate]=*`,
       );
       const districtData = res.data.data?.[0];
 
@@ -88,7 +89,7 @@ export default function DistrictDispatchPage() {
         sessionStorage.setItem("district", JSON.stringify(districtData));
         sessionStorage.setItem(
           "assemblies",
-          JSON.stringify(districtData.assemblies || [])
+          JSON.stringify(districtData.assemblies || []),
         );
         setDistrict(districtData);
         setAssemblies(districtData.assemblies || []);
@@ -111,7 +112,7 @@ export default function DistrictDispatchPage() {
 
     try {
       const res = await api.get(
-        `/dispatches?filters[from_district][documentId][$eq]=${districtDocId}&populate=to_assembly&populate=Photo&pagination[pageSize]=20`
+        `/dispatches?filters[from_district][documentId][$eq]=${districtDocId}&populate=to_assembly&populate=Photo&pagination[pageSize]=20`,
       );
       setDispatches(res.data.data || []);
     } catch (err) {
@@ -120,6 +121,7 @@ export default function DistrictDispatchPage() {
     } finally {
       setTableLoading(false);
       setLoading(false);
+      setLoadingInitial(false);
     }
   }, []);
 
@@ -127,20 +129,26 @@ export default function DistrictDispatchPage() {
   useEffect(() => {
     const loadData = async () => {
       setLoading(true);
+      setLoadingInitial(true);
       try {
         const userData = await fetchUser();
-        if (!userData) return;
+        if (!userData) {
+          setLoadingInitial(false);
+          return;
+        }
 
         // fetch district and dispatches together
         const districtData = await fetchDistrict(userData.id);
-        if (!districtData) return;
+        if (!districtData) {
+          setLoadingInitial(false);
+          return;
+        }
 
         await fetchDispatches(districtData.documentId);
       } catch (err) {
         console.error("Init error:", err);
         message.error("Failed to load data.");
-      } finally {
-        setLoading(false);
+        setLoadingInitial(false);
       }
     };
 
@@ -203,10 +211,13 @@ export default function DistrictDispatchPage() {
   };
 
   // ✅ 7️⃣ UI
-  if (loading)
+  if (loadingInitial)
     return (
-      <div className="flex justify-center items-center h-screen bg-gray-50">
-        <Spin size="large" tip="Loading dispatch data..." />
+      <div className="p-6">
+        <div className="w-full mx-auto bg-white shadow-lg rounded-2xl p-8">
+          <Skeleton active paragraph={{ rows: 1 }} className="mb-6" />
+          <Skeleton active paragraph={{ rows: 6 }} />
+        </div>
       </div>
     );
 
@@ -263,8 +274,8 @@ export default function DistrictDispatchPage() {
                         val === "Delivered"
                           ? "bg-green-100 text-green-700"
                           : val === "Pending"
-                          ? "bg-yellow-100 text-yellow-700"
-                          : "bg-gray-100 text-gray-700"
+                            ? "bg-yellow-100 text-yellow-700"
+                            : "bg-gray-100 text-gray-700"
                       }`}
                     >
                       {val}

@@ -6,6 +6,7 @@ import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 import { Button, Spin, message, Upload } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
+import api from "@/lib/api";
 
 export default function LoggedInUserCertificate() {
   const [user, setUser] = useState<any>(null);
@@ -20,7 +21,9 @@ export default function LoggedInUserCertificate() {
   // Convert image URL → Base64
   const getBase64Image = async (url: string) => {
     try {
-      const response = await fetch(url, { mode: "cors" });
+      // Use proxy through your Next.js API to avoid CORS
+      const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(url)}`;
+      const response = await fetch(proxyUrl);
       const blob = await response.blob();
       return new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -38,19 +41,54 @@ export default function LoggedInUserCertificate() {
   const fetchUser = async () => {
     try {
       const token = localStorage.getItem("token");
-      const res = await axios.get(`${API_URL}/api/app-user/me?populate=*`, {
+      if (!token) {
+        message.error("Please log in again.");
+        setLoading(false);
+        return;
+      }
+
+      // Step 1: Get auth user
+      const authRes = await axios.get(`${API_URL}/api/users/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      const authUser = authRes.data;
+      if (!authUser?.documentId) {
+        throw new Error("Auth user missing");
+      }
 
-      const fetchedUser = res.data.user;
-      const photoUrl = fetchedUser.Photo?.[0]?.url
-        ? `${API_URL}${fetchedUser.Photo[0].url}`
+      // Step 2: Find the app-user that has this auth user linked
+      const [linkedRes, createdRes] = await Promise.all([
+        axios.get(
+          `${API_URL}/api/app-users?filters[user][documentId][$eq]=${authUser.documentId}&populate[Photo]=true&populate[verified_certificate]=true`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        ),
+        axios.get(
+          `${API_URL}/api/app-users?filters[createdby][documentId][$eq]=${authUser.documentId}&populate[Photo]=true&populate[verified_certificate]=true`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        ),
+      ]);
+
+      const linkedUsers = linkedRes.data.data || [];
+      const createdUsers = createdRes.data.data || [];
+
+      const profileUser = linkedUsers[0] || createdUsers[0];
+
+      if (!profileUser) {
+        throw new Error("No profile found");
+      }
+
+      // Handle photo
+      const photoUrl = profileUser.Photo?.[0]?.url
+        ? `${API_URL}${profileUser.Photo[0].url}`
         : null;
 
-      fetchedUser.base64Photo = photoUrl ? await getBase64Image(photoUrl) : "";
+      setUser({
+        ...profileUser,
+        photoUrl,
+        email: authUser.email,
+      });
 
-      setUser(fetchedUser);
-      console.log("Fetched user:", fetchedUser);
+      console.log("Fetched user:", profileUser);
     } catch (err) {
       console.error("❌ Error fetching user:", err);
       message.error("Failed to fetch user data.");
@@ -63,22 +101,24 @@ export default function LoggedInUserCertificate() {
     fetchUser();
   }, []);
 
-  // create blob URLs for uploaded files (clean up on unmount)
+  // Create blob URLs for uploaded files
   useEffect(() => {
     let mounted = true;
     const createBlobUrls = async () => {
-      if (!user?.verified_certificate?.length) return;
+      const files = user?.verified_certificate || [];
+      if (!files.length) return;
+
       try {
         const pairs = await Promise.all(
-          user.verified_certificate.map(async (file: any) => {
+          files.map(async (file: any) => {
             const url = `${API_URL}${file.url}`;
             const res = await fetch(url, { mode: "cors" });
             if (!res.ok) throw new Error("Failed to fetch file");
             const blob = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            return { id: file.id, blobUrl };
-          })
+            return { id: file.id, blobUrl: URL.createObjectURL(blob) };
+          }),
         );
+
         if (!mounted) return;
         const map: Record<number, string> = {};
         pairs.forEach((p) => (map[p.id] = p.blobUrl));
@@ -87,18 +127,19 @@ export default function LoggedInUserCertificate() {
         console.error("Error creating blob URLs:", err);
       }
     };
+
     createBlobUrls();
+
     return () => {
       mounted = false;
-      // revoke created URLs
-      Object.values(blobUrls).forEach((u) => URL.revokeObjectURL(u));
+      Object.values(blobUrls).forEach(URL.revokeObjectURL);
       setBlobUrls({});
     };
   }, [user?.verified_certificate?.length]);
 
   // Download Certificate
   const handleDownloadCertificate = async () => {
-    if (!pdfRef.current) return;
+    if (!pdfRef.current || !user) return;
 
     try {
       const canvas = await html2canvas(pdfRef.current, { scale: 2 });
@@ -109,7 +150,7 @@ export default function LoggedInUserCertificate() {
       const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
 
       pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`${user.Full_Name}_Certificate.pdf`);
+      pdf.save(`${user.Full_Name || user.username}_Certificate.pdf`);
       message.success("Certificate downloaded!");
     } catch (err) {
       console.error("❌ PDF generation error:", err);
@@ -126,17 +167,46 @@ export default function LoggedInUserCertificate() {
 
     try {
       setUploading(true);
-      const formData = new FormData();
-      formData.append("verified_certificate", selectedFile);
-      formData.append("documentId", user.documentId);
 
-      await axios.post(`${API_URL}/api/app-user/upload-certificate`, formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      // Upload file via Strapi /upload endpoint
+      const uploadFormData = new FormData();
+      uploadFormData.append("files", selectedFile);
+
+      // First upload the file
+      const uploadRes = await axios.post(
+        `${API_URL}/api/upload`,
+        uploadFormData,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        },
+      );
+
+      const uploadedFileId = uploadRes.data[0]?.id;
+
+      if (!uploadedFileId) {
+        throw new Error("File upload failed - no ID returned");
+      }
+
+      // Then link the uploaded file to the verified_certificate field
+      await axios.put(
+        `${API_URL}/api/app-users/${user.documentId}`,
+        {
+          data: {
+            verified_certificate: [uploadedFileId],
+          },
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        },
+      );
 
       message.success("✅ Verified certificate uploaded successfully!");
       setSelectedFile(null);
-      fetchUser();
+      fetchUser(); // Refresh to show uploaded certificate
     } catch (err) {
       console.error("❌ Upload error:", err);
       message.error("Failed to upload certificate.");
@@ -177,7 +247,7 @@ export default function LoggedInUserCertificate() {
           </Button>
         </div>
 
-        {/* User Details Section (the top part you wanted to keep) */}
+        {/* User Details Section */}
         <div className="grid grid-cols-2 gap-6 mb-8 text-gray-800">
           <div>
             <p>
@@ -248,14 +318,14 @@ export default function LoggedInUserCertificate() {
 
           <div className="flex justify-between items-start mt-6 gap-4">
             <div className="w-[180px] h-[180px] border border-gray-400 flex justify-center items-center overflow-hidden">
-              {user.base64Photo ? (
+              {user.photoUrl ? (
                 <img
-                  src={user.base64Photo}
+                  src={user.photoUrl}
                   alt="Profile"
                   className="object-cover w-full h-full"
                 />
               ) : (
-                <span>No Photo</span>
+                <span className="text-gray-500">No Photo</span>
               )}
             </div>
 
@@ -296,7 +366,7 @@ export default function LoggedInUserCertificate() {
         {/* Upload Section */}
         <div className="border border-gray-200 rounded-xl p-6 bg-gray-50">
           <h4 className="text-lg font-semibold mb-4 text-gray-800">
-            Upload Police Verified Certificate
+            Upload Verified Certificate
           </h4>
 
           <Upload
@@ -342,7 +412,6 @@ export default function LoggedInUserCertificate() {
                     </div>
 
                     {file.mime.includes("pdf") ? (
-                      // use blob URL if available, fallback to direct URL
                       <iframe
                         src={blobUrls[file.id] ?? `${API_URL}${file.url}`}
                         title={`Certificate ${index + 1}`}

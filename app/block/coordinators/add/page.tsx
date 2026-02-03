@@ -28,40 +28,61 @@ export default function BlockCoordinatorPage() {
     Pincode: "",
     address: "",
     Photo: null as File | null,
+    role: "", // Add role field
   });
 
   const [token1, setToken] = useState<string | null>(null);
+
   const [districts, setDistricts] = useState<any[]>([]);
   const [assemblies, setAssemblies] = useState<any[]>([]);
+  const [roles, setRoles] = useState<any[]>([]); // Add roles state
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
-  useEffect(() => {
-  if (typeof window !== "undefined") {
-    const storedToken = localStorage.getItem("token");
-    console.log("Stored Token from localStorage:", storedToken);
-    setToken(storedToken);
-  }
-}, []);
-
-  useEffect(() => {
-  if (token1) {
-    fetchUser();
-    fetchDistricts();
-  }
-}, [token1]);
-
   const url = process.env.NEXT_PUBLIC_API_URL;
-  const token =process.env.NEXT_PUBLIC_AUTH_TOKEN;
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const storedToken = localStorage.getItem("token");
+      console.log("Stored Token from localStorage:", storedToken);
+      setToken(storedToken);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token1) {
+      fetchUser();
+      fetchDistricts();
+      fetchRoles(); // Fetch roles
+    }
+  }, [token1]);
+
+  // Fetch roles
+  const fetchRoles = async () => {
+    try {
+      const res = await api.get(
+        `/users-permissions/roles?pagination[pageSize]=1000`,
+      );
+      console.log("Fetched roles:", res.data);
+      setRoles(res.data.roles || []);
+    } catch (err) {
+      console.error("Error fetching roles:", err);
+    }
+  };
 
   // Fetch logged-in user (for created_by)
   const fetchUser = async () => {
+    console.log("token1:", token1);
     try {
-      const res = await axios.get(`${url}/app-user/me`, {
-        headers: { Authorization: `Bearer ${token1}` },
-      });
-      setUser(res.data.user);
+      // First get current user ID
+      const meRes = await api.get(`/users/me?populate=*`);
+      const userId = meRes.data?.id;
+      console.log("User ID from /me:", userId);
+
+      // Then fetch full user data with all details
+      const res = await api.get(`/users/${userId}?populate=*`);
+      setUser(res.data);
       console.log("✅ Fetched user data:", res.data);
     } catch (err) {
       console.error("Error fetching user:", err);
@@ -72,12 +93,7 @@ export default function BlockCoordinatorPage() {
   // Fetch districts
   const fetchDistricts = async () => {
     try {
-      const res = await axios.get(
-        `${url}/districts?pagination[pageSize]=1000`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      const res = await api.get(`/districts?pagination[pageSize]=1000`);
       setDistricts(res.data.data);
     } catch (err) {
       console.error("Error fetching districts:", err);
@@ -89,18 +105,13 @@ export default function BlockCoordinatorPage() {
     try {
       const res = await axios.get(
         `${url}/assemblies?filters[district][documentId][$eq]=${districtDocId}&pagination[pageSize]=1000`,
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { Authorization: `Bearer ${token1}` } },
       );
       setAssemblies(res.data.data);
     } catch (err) {
       console.error("Error fetching assemblies:", err);
     }
   };
-
-  useEffect(() => {
-    fetchUser();
-    fetchDistricts();
-  }, []);
 
   // Handle Submit
   const handleSubmit = async () => {
@@ -109,7 +120,8 @@ export default function BlockCoordinatorPage() {
       !form.email ||
       !form.password ||
       !form.phone_Number ||
-      !form.District
+      !form.District ||
+      !form.role
     ) {
       message.warning("Please fill all required fields.");
       return;
@@ -117,8 +129,6 @@ export default function BlockCoordinatorPage() {
 
     setLoading(true);
     try {
-      const roleID = "Booth Coordinator";
-
       if (!user?.documentId) {
         message.error("Unable to identify current user. Please re-login.");
         return;
@@ -126,68 +136,121 @@ export default function BlockCoordinatorPage() {
 
       // Find selected District and Assembly names
       const selectedDistrict = districts.find(
-        (d) => d.documentId === form.District
+        (d) => d.documentId === form.District,
       );
       const selectedAssembly = assemblies.find(
-        (a) => a.documentId === form.Assembly
+        (a) => a.documentId === form.Assembly,
       );
 
-      // ✅ Save names instead of documentIds
-      const payload = {
-        username: form.Full_Name,
-        email: form.email,
-        password: form.password,
-        role: roleID,
-        Full_Name: form.Full_Name,
-        Phone_Number: form.phone_Number,
-        State: form.State,
-        Aadhar: form.Aadhar,
-        Father_Name: form.Father_Name,
-        Mother_Name: form.Mother_Name,
-        Bank_or_UPI: form.Bank_or_UPI,
-        Village: form.Village,
-        Pincode: form.Pincode,
-        address: form.address,
-        District: selectedDistrict?.district_name || "",
-        Assembly: selectedAssembly?.Assembly_Name || "",
-        createdby_appuser: user.documentId,
+      // STEP 1️⃣: Register user via /auth/local/register
+      console.log("Step 1: Registering user with /auth/local/register");
+      const registerRes = await axios.post(
+        `${url}/auth/local/register`,
+        {
+          username: form.email,
+          email: form.email,
+          password: form.password,
+        },
+        { headers: { Authorization: `Bearer ${token1}` } },
+      );
+
+      const newUserId = registerRes.data?.user?.id;
+      if (!newUserId) {
+        throw new Error("User not created via auth/local/register");
+      }
+      console.log("✅ User registered:", newUserId);
+
+      // STEP 2️⃣: Create app-user profile with additional fields
+      console.log("Step 2: Creating app-user profile");
+      const appUserPayload = {
+        data: {
+          Full_Name: form.Full_Name,
+          email: form.email,
+          Phone_Number: form.phone_Number,
+          State: form.State,
+          Aadhar: form.Aadhar,
+          Father_Name: form.Father_Name,
+          Mother_Name: form.Mother_Name,
+          Bank_or_UPI: form.Bank_or_UPI,
+          Village: form.Village,
+          Pincode: form.Pincode,
+          address: form.address,
+          District: selectedDistrict?.district_name || "",
+          Assembly: selectedAssembly?.Assembly_Name || "",
+          createdby: user.documentId,
+          // createdby_appuser: user.documentId,
+        },
       };
 
-      // Step 1️⃣: Register the user
-      const registerRes = await axios.post(
-        `${url}/app-user/register`,
-        payload,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      const createdUser = registerRes.data?.data;
+      const appUserRes = await axios.post(`${url}/app-users`, appUserPayload, {
+        headers: { Authorization: `Bearer ${token1}` },
+      });
+      console.log("✅ App-user created:", appUserRes.data);
 
-      if (!createdUser?.id && !createdUser?.documentId) {
-        throw new Error("User not created");
+      const appUserId = appUserRes.data?.data?.id;
+      if (!appUserId) {
+        throw new Error("App-user not created");
       }
 
-      // Step 2️⃣: Upload the photo (if selected)444444444444444444444
+      // STEP 3️⃣: Link app-user to user via profile field
+      console.log("Step 3: Linking app-user to user via profile field");
+      await axios.put(
+        `${url}/users/${newUserId}`,
+        {
+          role: parseInt(form.role), // Convert role ID to number
+          profile: appUserId, // Link app-user to user
+        },
+        { headers: { Authorization: `Bearer ${token1}` } },
+      );
+      console.log("✅ User role updated and app-user linked");
+
+      // STEP 4️⃣: Upload photo if selected
       if (form.Photo) {
         const formData = new FormData();
         formData.append("files", form.Photo);
         formData.append("ref", "api::app-user.app-user");
-        formData.append("refId", createdUser.id || createdUser.documentId);
+        formData.append(
+          "refId",
+          appUserRes.data?.data?.id || appUserRes.data?.id,
+        );
         formData.append("field", "Photo");
 
         await axios.post(`${url}/upload`, formData, {
           headers: {
             "Content-Type": "multipart/form-data",
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${token1}`,
           },
         });
+        console.log("✅ Photo uploaded");
       }
 
-      message.success("Assembly Coordinator created successfully!");
-      router.push("/block/coordinators");
+      message.success(
+        "User created successfully with role assigned and linked to profile!",
+      );
+      // Reset form
+      setForm({
+        Full_Name: "",
+        email: "",
+        password: "",
+        phone_Number: "",
+        State: "",
+        District: "",
+        Assembly: "",
+        Aadhar: "",
+        Father_Name: "",
+        Mother_Name: "",
+        Bank_or_UPI: "",
+        Village: "",
+        Pincode: "",
+        address: "",
+        Photo: null,
+        role: "",
+      });
+      router.push("/assembly/coordinators");
     } catch (err: any) {
-      console.error("Error creating coordinator:", err);
+      console.error("Error creating user:", err);
       message.error(
-        err.response?.data?.error?.message ||
-          "Failed to create Assembly Coordinator."
+        err.response?.data?.error?.message || "Failed to create user.",
       );
     } finally {
       setLoading(false);
@@ -202,8 +265,8 @@ export default function BlockCoordinatorPage() {
     );
 
   return (
-    <div className="min-h-screen bg-gray-50 py-10 px-6">
-      <div className="max-w-5xl mx-auto bg-white shadow-lg rounded-2xl p-8">
+    <div className="min-h-screen bg-gray-50">
+      <div className="w-full mx-auto bg-white  rounded-2xl p-8">
         <h2 className="text-2xl font-semibold text-gray-800 mb-6">
           Add Block Level Coordinator
         </h2>
@@ -229,6 +292,20 @@ export default function BlockCoordinatorPage() {
             value={form.phone_Number}
             onChange={(e) => setForm({ ...form, phone_Number: e.target.value })}
           />
+
+          {/* 👤 Select Role */}
+          <Select
+            placeholder="Select Role *"
+            value={form.role || undefined}
+            onChange={(value) => setForm({ ...form, role: value })}
+          >
+            {roles.map((r: any) => (
+              <Option key={r.id} value={r.id.toString()}>
+                {r.name}
+              </Option>
+            ))}
+          </Select>
+
           <Input
             placeholder="Aadhar"
             value={form.Aadhar}

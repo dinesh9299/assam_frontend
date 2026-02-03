@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Table, Spin } from "antd";
+import { Table, Spin, Skeleton } from "antd";
 import api from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -15,6 +15,7 @@ import {
 export default function DistrictCoordinatorDashboardPage() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [district, setDistrict] = useState<any>(null);
   const [assemblies, setAssemblies] = useState<any[]>([]);
   const [summary, setSummary] = useState({
@@ -63,7 +64,7 @@ export default function DistrictCoordinatorDashboardPage() {
       const asmRes = await api.get("/dashboard/assemblies");
       const filteredAssemblies =
         asmRes.data?.data?.filter(
-          (a: any) => a.district === distRes.data.data.district_name
+          (a: any) => a.district === distRes.data.data.district_name,
         ) || [];
 
       setAssemblies(filteredAssemblies);
@@ -96,10 +97,11 @@ export default function DistrictCoordinatorDashboardPage() {
   // 🧩 3. Initialize
   useEffect(() => {
     (async () => {
+      setLoadingInitial(true);
       const u = await getUser();
       if (u?.districts?.length) {
         const districtId = u.districts[0].documentId;
-        fetchDashboardData(districtId);
+        await fetchDashboardData(districtId);
       } else {
         setLoading(false);
         toast({
@@ -108,14 +110,25 @@ export default function DistrictCoordinatorDashboardPage() {
           description: "This coordinator is not linked to any district.",
         });
       }
+      setLoadingInitial(false);
     })();
   }, []);
 
   // 🧩 4. Loader
-  if (loading)
+  if (loadingInitial)
     return (
-      <div className="flex justify-center items-center min-h-screen">
-        <Spin size="large" />
+      <div className="min-h-screen bg-gray-50 py-10 px-6">
+        <div className="max-w-7xl mx-auto">
+          <Skeleton active paragraph={{ rows: 1 }} className="mb-6" />
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 mb-10">
+            {[...Array(6)].map((_, i) => (
+              <Skeleton key={i} active paragraph={{ rows: 2 }} />
+            ))}
+          </div>
+          <div className="bg-white rounded-lg shadow-md p-6">
+            <Skeleton active paragraph={{ rows: 8 }} />
+          </div>
+        </div>
       </div>
     );
 

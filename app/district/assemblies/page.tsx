@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Spin, message } from "antd";
+import { Spin, message, Skeleton } from "antd";
 import { Button } from "@/components/ui/button";
 import api from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -11,6 +11,7 @@ export default function AssembliesPage() {
   const [assemblies, setAssemblies] = useState<any[]>([]);
   const [district, setDistrict] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const router = useRouter();
 
   // 🔹 1️⃣ Get logged-in user info
@@ -38,6 +39,7 @@ export default function AssembliesPage() {
         const districtData = res.data.data[0];
         setDistrict(districtData);
         setAssemblies(districtData.assemblies || []);
+
         // ✅ Cache the data
         sessionStorage.setItem("user", JSON.stringify(userData));
         sessionStorage.setItem("district", JSON.stringify(districtData));
@@ -55,6 +57,8 @@ export default function AssembliesPage() {
       setLoading(false);
     }
   };
+
+  console.log("District Data:", assemblies);
 
   // normalize coordinator info from several possible shapes
   const getCoordinatorInfo = React.useCallback((assembly: any) => {
@@ -77,7 +81,7 @@ export default function AssembliesPage() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        setLoading(true);
+        setLoadingInitial(true);
 
         // 🔹 Check for cached data (makes reloads instant)
         const cachedUser = sessionStorage.getItem("user");
@@ -88,7 +92,7 @@ export default function AssembliesPage() {
           setUser(JSON.parse(cachedUser));
           setDistrict(JSON.parse(cachedDistrict));
           setAssemblies(JSON.parse(cachedAssemblies));
-          setLoading(false);
+          setLoadingInitial(false);
           return;
         }
 
@@ -103,7 +107,7 @@ export default function AssembliesPage() {
         console.error("Error loading data:", err);
         message.error("Failed to fetch assemblies or district.");
       } finally {
-        setLoading(false);
+        setLoadingInitial(false);
       }
     };
 
@@ -112,11 +116,19 @@ export default function AssembliesPage() {
     return () => clearTimeout(timer);
   }, []);
 
-  if (loading) {
+  if (loadingInitial) {
     return (
-      <div className="flex flex-col justify-center items-center h-screen bg-gray-50">
-        <Spin size="large" tip="Loading assemblies..." />
-        <p className="mt-4 text-gray-500">Please wait while we fetch data</p>
+      <div className="min-h-screen bg-gray-50 py-8 px-4">
+        <div className="w-full mx-auto bg-white rounded-2xl shadow-md p-8">
+          <Skeleton active paragraph={{ rows: 1 }} className="mb-6" />
+          <div className="overflow-x-auto border rounded-lg">
+            <div className="space-y-2">
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} active paragraph={{ rows: 1 }} />
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -172,7 +184,7 @@ export default function AssembliesPage() {
                           ✉️ {coord.email}
                         </div>
                       </td>
-                      <td className="px-4 py-2">{assembly.State || "—"}</td>
+                      <td className="px-4 py-2">{assembly.documentId}</td>
                       <td className="px-4 py-2">
                         <Button
                           className="bg-blue-500 hover:bg-blue-600 text-white"

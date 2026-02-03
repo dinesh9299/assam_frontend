@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { message, Spin, Table } from "antd";
+import { message, Spin, Table, Skeleton } from "antd";
 import { MapPin, ClipboardList, FileSpreadsheet } from "lucide-react";
 import axios from "axios";
 import { Card, CardContent } from "@/components/ui/card";
+import api from "@/lib/api";
 
 export default function BlockCoordinatorDashboardPage() {
   const [user, setUser] = useState<any>(null);
@@ -21,30 +22,41 @@ export default function BlockCoordinatorDashboardPage() {
     installedOutCameras: 0,
   });
   const [locationSummary, setLocationSummary] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(true);
 
-  const API = process.env.NEXT_PUBLIC_BACKEND_URL;
-  const adminToken =process.env.NEXT_PUBLIC_AUTH_TOKEN;
+  // Helper function to make authenticated requests
+
+  const getAssignedBoothId = (cam: any): string | null => {
+    return (
+      cam.assigned_booth?.documentId ||
+      cam.assigned_booth?.data?.attributes?.documentId ||
+      cam.attributes?.assigned_booth?.data?.attributes?.documentId ||
+      cam.attributes?.assigned_booth?.documentId ||
+      null
+    );
+  };
 
   const fetchDashboard = async () => {
-console.log("token",adminToken);
     try {
       setLoading(true);
-      const token = localStorage.getItem("token");
-      if (!token) return message.error("No auth token found.");
 
       // 1️⃣ Logged-in user
-      const userRes = await axios.get(`${API}/api/app-user/me?populate=*`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const u = userRes.data.user;
+      const userRes = await api.get(`/users/me?populate=*`);
+      const u = userRes.data.user || userRes.data;
       setUser(u);
 
-      // 2️⃣ Find their assigned block
-      const blockRes = await axios.get(
-        `${API}/api/blocks?filters[assigned_coordinator][documentId][$eq]=${u.documentId}&populate[Locations]=true&populate[Assembly]=true`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
+      if (!u) {
+        message.error("Failed to fetch logged-in user.");
+        setLoading(false);
+        return;
+      }
+
+      // 2️⃣ Find their assigned block - ✅ ADD AUTH HEADER
+      const blockRes = await api.get(
+        `/blocks?filters[assigned_coordinator][documentId][$eq]=${u.documentId}&populate[Locations]=true&populate[Assembly]=true`,
       );
+      console.log("blockRes", blockRes.data);
       const blockData = blockRes.data.data?.[0];
       if (!blockData) {
         message.warning("No block assigned to this user.");
@@ -53,97 +65,83 @@ console.log("token",adminToken);
       }
       setBlock(blockData);
 
-      const blockId = blockData.documentId;
       const locations = blockData.Locations || [];
       const totalLocations = locations.length;
       const totalSurveys = totalLocations;
       const totalBoqs = totalLocations;
 
-      // 3️⃣ Fetch surveys & boqs under this block
-      // ✅ Fetch surveys under this block (case-sensitive to Strapi model)
-      // 🧭 1️⃣ Get all surveys (no filters by block)
-      const surveysRes = await axios.get(
-        `${API}/api/surveys?pagination[pageSize]=1000&populate=booth`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
-      );
+      // 3️⃣ Fetch surveys & boqs under this block - ✅ ADD AUTH HEADER
+      // const surveysRes = await api.get(
+      //   `/surveys?pagination[pageSize]=1000&populate=booth`,
+      // );
+      // const boqsRes = await api.get(
+      //   `/boqs?pagination[pageSize]=1000&populate=location`,
+      // );
 
-      // 🧭 2️⃣ Get all BOQs (no filters by block)
-      const boqsRes = await axios.get(
-        `${API}/api/boqs?pagination[pageSize]=1000&populate=location`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
-      );
+      // 3️⃣ Fetch surveys, boqs, cameras IN PARALLEL
+      const [surveysRes, boqsRes, camerasRes] = await Promise.all([
+        api.get(`/surveys?pagination[pageSize]=1000&populate=booth`),
+        api.get(`/boqs?pagination[pageSize]=1000&populate=location`),
+        api.get(`/cameras?pagination[pageSize]=1000&populate=assigned_booth`),
+      ]);
 
-      // 3️⃣ Match them locally by location.documentId
       const surveys = surveysRes.data.data || [];
       const boqs = boqsRes.data.data || [];
 
       const raisedSurveyIds = new Set(
-        surveys.map((s: any) => s.booth?.documentId).filter(Boolean)
+        surveys.map((s: any) => s.booth?.documentId).filter(Boolean),
       );
       const raisedBoqIds = new Set(
-        boqs.map((b: any) => b.location?.documentId).filter(Boolean)
+        boqs.map((b: any) => b.location?.documentId).filter(Boolean),
       );
 
-      // 4️⃣ Get locations under the current block
-
-      // 5️⃣ Count based on local match
       const raisedSurveys = locations.filter((l: any) =>
-        raisedSurveyIds.has(l.documentId)
+        raisedSurveyIds.has(l.documentId),
       ).length;
 
       const raisedBoqs = locations.filter((l: any) =>
-        raisedBoqIds.has(l.documentId)
+        raisedBoqIds.has(l.documentId),
       ).length;
 
-      // 🧭 3️⃣ Fetch all cameras and calculate IN/OUT stats
-      const camerasRes = await axios.get(
-        `${API}/api/cameras?pagination[pageSize]=1000&populate=assigned_booth`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
-      );
+      // 🧭 Fetch cameras - ✅ ADD AUTH HEADER
+      // const camerasRes = await api.get(
+      //   `/cameras?pagination[pageSize]=1000&populate=assigned_booth`,
+      // );
       const cameras = camerasRes.data.data || [];
 
       // Filter cameras belonging to this block’s locations
       const locationIds = new Set(locations.map((l: any) => l.documentId));
       const blockCameras = cameras.filter((cam: any) => {
-        const assigned =
-          cam.assigned_booth?.documentId ??
-          cam.assigned_booth?.data?.attributes?.documentId ??
-          cam.attributes?.assigned_booth?.data?.attributes?.documentId ??
-          cam.attributes?.assigned_booth?.documentId;
-
-        return assigned && locationIds.has(assigned);
+        const assignedBoothId = getAssignedBoothId(cam);
+        return assignedBoothId && locationIds.has(assignedBoothId);
       });
 
       // Count by position and installation state
-      const inCameras = blockCameras.filter(
-        (cam: any) => cam.Position === "IN"
-      );
-      const outCameras = blockCameras.filter(
-        (cam: any) => cam.Position === "OUT"
-      );
-
-      const installedInCameras = inCameras.filter(
-        (cam: any) => cam.state === "Installed"
-      ).length;
-      const installedOutCameras = outCameras.filter(
-        (cam: any) => cam.state === "Installed"
+      const installedInCameras = blockCameras.filter(
+        (cam: any) =>
+          (cam.Position === "IN" || cam.Position === "in") &&
+          (cam.state === "Installed" || cam.state === "installed"),
       ).length;
 
-      const totalInCameras = totalLocations; // each location needs one IN camera
-      const totalOutCameras = totalLocations; // each location needs one OUT camera
+      const installedOutCameras = blockCameras.filter(
+        (cam: any) =>
+          (cam.Position === "OUT" || cam.Position === "out") &&
+          (cam.state === "Installed" || cam.state === "installed"),
+      ).length;
 
-      // 4️⃣ Location-wise summary
-      const locSummary = locations.map((loc: any) => {
-        return {
-          PS_Name: loc.PS_Name,
-          PS_No: loc.PS_No,
-          PS_Location: loc.PS_Location,
-          hasSurvey: raisedSurveyIds.has(loc.documentId),
-          hasBoq: raisedBoqIds.has(loc.documentId),
-        };
-      });
+      const totalInCameras = totalLocations;
+      const totalOutCameras = totalLocations;
 
-      // 5️⃣ Set state
+      // Location-wise summary
+      const locSummary = locations.map((loc: any) => ({
+        id: loc.documentId,
+        PS_Name: loc.PS_Name || "-",
+        PS_No: loc.PS_No || "-",
+        PS_Location: loc.PS_Location || loc.Village || "-",
+        hasSurvey: raisedSurveyIds.has(loc.documentId),
+        hasBoq: raisedBoqIds.has(loc.documentId),
+      }));
+
       setSummary({
         totalLocations,
         totalSurveys,
@@ -156,97 +154,133 @@ console.log("token",adminToken);
         installedOutCameras,
       });
       setLocationSummary(locSummary);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error loading block dashboard:", err);
-      message.error("Failed to load block dashboard data");
+      const errorMsg =
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        "Failed to load block dashboard data";
+      message.error(errorMsg);
     } finally {
       setLoading(false);
+      setLoadingInitial(false);
     }
   };
 
   useEffect(() => {
+    // Don't await - let it load in background
+    setLoadingInitial(true);
     fetchDashboard();
   }, []);
 
-  if (loading)
+  if (loadingInitial)
     return (
-      <div className="flex justify-center items-center min-h-screen">
-        <Spin size="large" />
+      <div className="min-h-screen bg-gray-50 py-8 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto">
+          <Skeleton active paragraph={{ rows: 1 }} className="mb-6" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+            {[...Array(5)].map((_, i) => (
+              <Skeleton key={i} active paragraph={{ rows: 2 }} />
+            ))}
+          </div>
+          <div className="bg-white rounded-lg shadow-md p-6">
+            <Skeleton active paragraph={{ rows: 8 }} />
+          </div>
+        </div>
       </div>
     );
 
   return (
-    <div className=" py-10 px-6">
-      <div className="w-full mx-auto">
-        <h1 className="text-2xl font-semibold text-gray-800 mb-6">
-          Block Dashboard — {block?.Block_Name}
+    <div className="min-h-screen bg-gray-50 py-8 px-4 sm:px-6">
+      <div className="max-w-7xl mx-auto">
+        <h1 className="text-2xl font-bold text-gray-800 mb-6">
+          Block Dashboard — {block?.Block_Name || "N/A"}
         </h1>
 
         {/* Summary Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-6 mb-10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
           <DashboardCard
-            icon={<MapPin className="text-blue-500" />}
+            icon={<MapPin className="w-6 h-6 text-blue-500" />}
             label="Total Locations"
             value={summary.totalLocations}
           />
           <DashboardCard
-            icon={<ClipboardList className="text-green-500" />}
+            icon={<ClipboardList className="w-6 h-6 text-green-500" />}
             label="Surveys (Raised / Total)"
             value={`${summary.raisedSurveys} / ${summary.totalSurveys}`}
           />
           <DashboardCard
-            icon={<FileSpreadsheet className="text-purple-500" />}
+            icon={<FileSpreadsheet className="w-6 h-6 text-purple-500" />}
             label="BOQs (Raised / Total)"
             value={`${summary.raisedBoqs} / ${summary.totalBoqs}`}
           />
-
           <DashboardCard
-            icon={<ClipboardList className="text-indigo-500" />}
+            icon={<ClipboardList className="w-6 h-6 text-indigo-500" />}
             label="IN Cameras (Installed / Total)"
             value={`${summary.installedInCameras} / ${summary.totalInCameras}`}
           />
           <DashboardCard
-            icon={<ClipboardList className="text-orange-500" />}
+            icon={<ClipboardList className="w-6 h-6 text-orange-500" />}
             label="OUT Cameras (Installed / Total)"
             value={`${summary.installedOutCameras} / ${summary.totalOutCameras}`}
           />
         </div>
 
         {/* Location-wise Summary Table */}
-        <Card className="shadow-md">
+        <Card className="shadow-md border border-gray-200">
           <CardContent className="p-6">
-            <h2 className="text-lg font-semibold mb-4 text-gray-700">
-              Location-wise Summary
+            <h2 className="text-xl font-semibold text-gray-800 mb-4">
+              Location-wise Progress
             </h2>
             <Table
               dataSource={locationSummary}
-              rowKey="PS_No"
-              pagination={false}
+              rowKey="id"
+              pagination={{ pageSize: 10 }}
               columns={[
-                { title: "Polling Station", dataIndex: "PS_Name" },
-                { title: "PS No", dataIndex: "PS_No" },
-                { title: "Location", dataIndex: "PS_Location" },
                 {
-                  title: "Survey",
-                  render: (record) =>
-                    record.hasSurvey ? (
-                      <span className="text-green-600 font-semibold">
-                        ✔ Done
-                      </span>
-                    ) : (
-                      <span className="text-red-500">✘ Pending</span>
-                    ),
+                  title: "Polling Station",
+                  dataIndex: "PS_Name",
+                  key: "PS_Name",
                 },
                 {
-                  title: "BOQ",
-                  render: (record) =>
-                    record.hasBoq ? (
-                      <span className="text-green-600 font-semibold">
-                        ✔ Done
-                      </span>
-                    ) : (
-                      <span className="text-red-500">✘ Pending</span>
-                    ),
+                  title: "PS No",
+                  dataIndex: "PS_No",
+                  key: "PS_No",
+                },
+                {
+                  title: "Location",
+                  dataIndex: "PS_Location",
+                  key: "PS_Location",
+                },
+                {
+                  title: "Survey Status",
+                  key: "surveyStatus",
+                  render: (_: any, record: any) => (
+                    <span
+                      className={
+                        record.hasSurvey
+                          ? "text-green-600 font-semibold"
+                          : "text-red-500"
+                      }
+                    >
+                      {record.hasSurvey ? "✔ Completed" : "✘ Pending"}
+                    </span>
+                  ),
+                },
+                {
+                  title: "BOQ Status",
+                  key: "boqStatus",
+                  render: (_: any, record: any) => (
+                    <span
+                      className={
+                        record.hasBoq
+                          ? "text-green-600 font-semibold"
+                          : "text-red-500"
+                      }
+                    >
+                      {record.hasBoq ? "✔ Completed" : "✘ Pending"}
+                    </span>
+                  ),
                 },
               ]}
             />
@@ -257,14 +291,22 @@ console.log("token",adminToken);
   );
 }
 
-// Small reusable stat card
-const DashboardCard = ({ icon, label, value }: any) => (
-  <Card className="shadow-md border-indigo-100">
-    <CardContent className="p-5 flex items-center gap-3">
-      {icon}
+// Reusable Dashboard Card Component
+const DashboardCard = ({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string | number;
+}) => (
+  <Card className="bg-white shadow-sm border border-gray-200 hover:shadow-md transition-shadow">
+    <CardContent className="p-5 flex items-center gap-4">
+      <div className="p-2 bg-gray-100 rounded-lg">{icon}</div>
       <div>
-        <h3 className="text-gray-600 text-sm">{label}</h3>
-        <p className="text-lg font-semibold text-gray-900">{value}</p>
+        <h3 className="text-gray-600 text-sm font-medium">{label}</h3>
+        <p className="text-xl font-bold text-gray-900 mt-1">{value}</p>
       </div>
     </CardContent>
   </Card>

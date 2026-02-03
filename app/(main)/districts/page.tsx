@@ -2,16 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Spin, Select, message, Modal } from "antd";
+import { Spin, Select, message, Modal, Skeleton } from "antd";
 import { useRouter } from "next/navigation";
 import bpi from "@/lib/api";
 import { Eye } from "lucide-react";
+import api from "@/lib/api";
 // import bpi from "@/lib/bpi";
 
 export default function DistrictsPage() {
   const [districts, setDistricts] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadingTable, setLoadingTable] = useState(false);
   const router = useRouter();
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [selectedDistrict, setSelectedDistrict] = useState<any>(null);
@@ -20,6 +22,7 @@ export default function DistrictsPage() {
   // 🔹 Fetch Districts and Users
   const fetchData = async () => {
     try {
+      setLoadingTable(true);
       const [districtRes, userRes] = await Promise.all([
         bpi.get(
           "/districts?populate[district_coordinator][populate][profile]=true",
@@ -36,23 +39,43 @@ export default function DistrictsPage() {
       console.error("Error fetching data:", err);
       message.error("Failed to fetch data");
     } finally {
-      setLoading(false);
+      setLoadingTable(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    const loadData = async () => {
+      setLoadingInitial(true);
+      await fetchData();
+      setLoadingInitial(false);
+    };
+    loadData();
   }, []);
 
   const handleAssignCoordinator = async (
-    districtId: number,
+    districtId: string,
     userId: number,
   ) => {
     try {
+      // 1️⃣ Fetch current district with relations
+      const existing = await bpi.get(
+        `/districts/${districtId}?populate=assemblies`,
+      );
+
+      const district = existing.data.data;
+
+      // 2️⃣ Update ONLY coordinator but keep assemblies
       await bpi.put(`/districts/${districtId}`, {
-        data: { district_coordinator: userId },
+        data: {
+          district_coordinator: userId,
+          assemblies: district.assemblies?.map((a: any) => a.id),
+        },
       });
+
       message.success("Coordinator assigned successfully");
+      setAssignModalOpen(false);
+      setSelectedDistrict(null);
+      setSelectedUser(null);
       fetchData();
     } catch (err) {
       console.error(err);
@@ -60,7 +83,7 @@ export default function DistrictsPage() {
     }
   };
 
-  if (loading)
+  if (loadingInitial)
     return (
       <div className="flex justify-center items-center h-screen">
         <Spin size="large" />
@@ -86,23 +109,45 @@ export default function DistrictsPage() {
               </tr>
             </thead>
             <tbody>
-              {districts.map((d, index) => (
-                <tr
-                  key={d.id}
-                  className="border-b hover:bg-gradient-to-b hover:from-blue-50 hover:to-blue-50 text-gray-700"
-                >
-                  <td className="px-4 py-2">{index + 1}</td>
-                  <td className="px-4 py-2 font-medium">{d.district_name}</td>
-                  <td className="px-4 py-2">{d.state || "—"}</td>
-                  <td className="px-4 py-2">
-                    {d.district_coordinator?.profile?.Full_Name || "—"}
-                    <br></br>
-                    {d.district_coordinator?.username}
-                    <br></br>
+              {loadingTable
+                ? [...Array(5)].map((_, i) => (
+                    <tr key={`skeleton-${i}`} className="border-b">
+                      <td className="px-4 py-2">
+                        <Skeleton active paragraph={{ rows: 0 }} />
+                      </td>
+                      <td className="px-4 py-2">
+                        <Skeleton active paragraph={{ rows: 0 }} />
+                      </td>
+                      <td className="px-4 py-2">
+                        <Skeleton active paragraph={{ rows: 0 }} />
+                      </td>
+                      <td className="px-4 py-2">
+                        <Skeleton active paragraph={{ rows: 1 }} />
+                      </td>
+                      <td className="px-4 py-2">
+                        <Skeleton active paragraph={{ rows: 0 }} />
+                      </td>
+                    </tr>
+                  ))
+                : districts.map((d, index) => (
+                    <tr
+                      key={d.id}
+                      className="border-b hover:bg-gradient-to-b hover:from-blue-50 hover:to-blue-50 text-gray-700"
+                    >
+                      <td className="px-4 py-2">{index + 1}</td>
+                      <td className="px-4 py-2 font-medium">
+                        {d.district_name}
+                      </td>
+                      <td className="px-4 py-2">{d.state || "—"}</td>
+                      <td className="px-4 py-2">
+                        {d.district_coordinator?.profile?.Full_Name || "—"}
+                        <br></br>
+                        {d.district_coordinator?.username}
+                        <br></br>
 
-                    {d.district_coordinator?.profile?.Phone_Number || "—"}
-                  </td>
-                  {/* <td className="px-4 py-2">
+                        {d.district_coordinator?.profile?.Phone_Number || "—"}
+                      </td>
+                      {/* <td className="px-4 py-2">
                     <Select
                       style={{ width: 200 }}
                       placeholder="Select Coordinator"
@@ -118,30 +163,32 @@ export default function DistrictsPage() {
                       ))}
                     </Select>
                   </td> */}
-                  <td className="px-4 py-2 flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedDistrict(d);
-                        setSelectedUser(d.district_coordinator?.id || null);
-                        setAssignModalOpen(true);
-                      }}
-                    >
-                      Assign Coordinator
-                    </Button>
+                      <td className="px-4 py-2 flex gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setSelectedDistrict(d);
+                            setSelectedUser(d.district_coordinator?.id || null);
+                            setAssignModalOpen(true);
+                          }}
+                        >
+                          Assign Coordinator
+                        </Button>
 
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => router.push(`/districts/${d.documentId}`)}
-                      className="flex items-center gap-1"
-                    >
-                      <Eye className="w-4 h-4" /> View
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            router.push(`/districts/${d.documentId}`)
+                          }
+                          className="flex items-center gap-1"
+                        >
+                          <Eye className="w-4 h-4" /> View
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
             </tbody>
           </table>
         </div>
@@ -151,29 +198,32 @@ export default function DistrictsPage() {
         title={`Assign Coordinator - ${selectedDistrict?.district_name || ""}`}
         open={assignModalOpen}
         onCancel={() => setAssignModalOpen(false)}
-        onOk={async () => {
-          if (!selectedUser || !selectedDistrict) {
-            message.warning("Please select a coordinator");
-            return;
-          }
+        onOk={() =>
+          handleAssignCoordinator(selectedDistrict.documentId, selectedUser!)
+        }
+        // onOk={async () => {
+        //   if (!selectedUser || !selectedDistrict) {
+        //     message.warning("Please select a coordinator");
+        //     return;
+        //   }
 
-          try {
-            await bpi.put(`/districts/${selectedDistrict.documentId}`, {
-              data: {
-                district_coordinator: selectedUser,
-              },
-            });
+        //   try {
+        //     await api.put(`/districts/${selectedDistrict.documentId}`, {
+        //       data: {
+        //         district_coordinator: selectedUser,
+        //       },
+        //     });
 
-            message.success("Coordinator assigned successfully");
-            setAssignModalOpen(false);
-            setSelectedDistrict(null);
-            setSelectedUser(null);
-            fetchData();
-          } catch (err) {
-            console.error(err);
-            message.error("Failed to assign coordinator");
-          }
-        }}
+        //     message.success("Coordinator assigned successfully");
+        //     setAssignModalOpen(false);
+        //     setSelectedDistrict(null);
+        //     setSelectedUser(null);
+        //     fetchData();
+        //   } catch (err) {
+        //     console.error(err);
+        //     message.error("Failed to assign coordinator");
+        //   }
+        // }}
         okText="Assign"
       >
         <Select

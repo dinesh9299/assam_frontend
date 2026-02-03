@@ -25,12 +25,18 @@ export default function AssemblyDispatchPage() {
       if (!token)
         return message.error("No auth token found. Please login again.");
 
-      const res = await axios.get(`${baseurl}/app-user/me?populate=*`, {
+      const res = await axios.get(`${baseurl}/users/me?populate=*`, {
         headers: { Authorization: `Bearer ${token}` },
       });
 
-      const currentUser = res.data.user;
+      const currentUser = res.data.user || res.data;
       setUser(currentUser);
+
+      if (!currentUser) {
+        message.error("Failed to fetch logged-in user.");
+        setLoading(false);
+        return;
+      }
 
       const userAssembly = currentUser?.assemblies?.[0];
       if (!userAssembly) {
@@ -53,7 +59,7 @@ export default function AssemblyDispatchPage() {
     try {
       // populate=* ensures we receive related entities consistently (from_district, to_assembly, Photo, etc.)
       const res = await bpi.get(
-        `/dispatches?filters[to_assembly][documentId][$eq]=${assemblyDocId}&populate=*`
+        `/dispatches?filters[to_assembly][documentId][$eq]=${assemblyDocId}&populate=*`,
       );
       setDispatches(res.data.data || []);
     } catch (err) {
@@ -164,8 +170,8 @@ export default function AssemblyDispatchPage() {
                       val === "Delivered"
                         ? "green"
                         : val === "Pending"
-                        ? "gold"
-                        : "default"
+                          ? "gold"
+                          : "default"
                     }
                   >
                     {val}
